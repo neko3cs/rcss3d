@@ -10,7 +10,8 @@ Apple Silicon Mac 上でシミュレータ・3D ビューア・エージェン�
 ├── Makefile          # サーバー・RoboViz・デモの起動ショートカット
 ├── docs/             # セットアップ手順・ツール使い方ドキュメント
 │   ├── setup.md      # 環境構築（Docker / RoboViz 入手先 / 依存関係）
-│   └── roboviz.md    # RoboViz の起動方法とショートカット一覧
+│   ├── roboviz.md    # RoboViz の起動方法とショートカット一覧
+│   └── base-codebases.md # 代表的なベースコード（Python / C++ / Java）の比較メモ
 ├── notes/            # 調査・実験メモ（LaTeX 等）
 ├── src/
 │   ├── agents/       # エージェント実装（wave_agent.py 等）
