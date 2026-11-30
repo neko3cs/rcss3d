@@ -1,2 +1,62 @@
 # rcss3d
-Robocup Soccer Simulation 3D Playing.
+
+RoboCup Soccer Simulation 3D（SimSpark / `rcssserver3d`）の実験場リポジトリです。  
+Apple Silicon Mac 上でシミュレータ・3D ビューア・エージェントを動かしながら、気が向いたときに少しずつ検証・開発を進めていきます。
+
+## ディレクトリ構成
+
+```text
+.
+├── Makefile          # サーバー・RoboViz・デモの起動ショートカット
+├── docs/             # セットアップ手順・ツール使い方ドキュメント
+│   ├── setup.md      # 環境構築（Docker / RoboViz 入手先 / 依存関係）
+│   └── roboviz.md    # RoboViz の起動方法とショートカット一覧
+├── notes/            # 調査・実験メモ（LaTeX 等）
+├── src/
+│   ├── agents/       # エージェント実装（wave_agent.py 等）
+│   └── tools/        # 関連ツール・解析スクリプト
+└── third_party/      # (gitignored) 検証用の外部チームベースコード置き場
+```
+
+## クイックスタート
+
+事前に Docker（Docker Desktop / OrbStack）を起動しておき、環境構築がまだの場合は [docs/setup.md](docs/setup.md) を参照してください。
+
+### 1. シミュレータサーバー（`rcssserver3d`）を起動
+
+```bash
+make server
+```
+
+### 2. 3D ビューア（RoboViz）を起動
+
+別ターミナルで以下を実行します（詳細は [docs/roboviz.md](docs/roboviz.md)）。
+
+```bash
+make roboviz
+```
+
+### 3. エージェントを起動
+
+目的に応じていずれかを実行します。
+
+- **簡易手振りデモ（`src/agents/wave_agent.py`）**
+  ```bash
+  make wave
+  ```
+- **SimSpark 同梱の最小デモ（`rcssagent3d`）**
+  ```bash
+  make demo-agent
+  ```
+- **FC Portugal ベースコード（`third_party/FCPCodebase` を配置している場合）**
+  ```bash
+  cd third_party/FCPCodebase && .venv/bin/python Run_One_vs_One.py -i 127.0.0.1 -p 3100 -m 3200 -u 2
+  ```
+  RoboViz 画面で **`K`** キーを押すとキックオフします。
+
+### 停止
+
+- **エージェント / RoboViz**: 実行中のターミナルで `Ctrl + C`（または RoboViz ウィンドウを閉じる）
+- **サーバー（Docker）**: ターミナルで `Ctrl + C`、または `make stop`
+
+> **Note:** `rcssserver3d` は 1 試合につき 2 チームまでしか登録できないため、別チーム名のエージェントへ切り替える際はサーバーコンテナを再起動してください。

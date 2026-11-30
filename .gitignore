@@ -1,0 +1,39 @@
+# macOS
+.DS_Store
+
+# External base codes & binaries
+third_party/
+RoboViz.app/
+*.zip
+*.c_info
+
+# Recordings & screenshots
+logs/
+screenshots/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# C/C++ build artifacts
+*.o
+*.so
+*.dylib
+*.a
+
+# LaTeX (for notes/)
+*.aux
+*.bbl
+*.blg
+*.dvi
+*.fdb_latexmk
+*.fls
+*.log
+*.nav
+*.out
+*.snm
+*.synctex.gz
+*.toc
+*.vrb
