@@ -14,6 +14,7 @@ Apple Silicon Mac 上でシミュレータ・3D ビューア・エージェン�
 ├── notes/            # 調査・実験メモ（LaTeX 等）
 ├── src/
 │   ├── agents/       # エージェント実装（wave_agent.py 等）
+│   ├── server/       # シミュレータサーバー・サンプルエージェント用 Docker Compose
 │   └── tools/        # 関連ツール・解析スクリプト
 └── third_party/      # (gitignored) 検証用の外部チームベースコード置き場
 ```
