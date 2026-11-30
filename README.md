@@ -1,17 +1,20 @@
 # rcss3d
 
 RoboCup Soccer Simulation 3D（SimSpark / `rcssserver3d`）の実験場リポジトリです。  
-Apple Silicon Mac 上でシミュレータ・3D ビューア・エージェントを動かしながら、気が向いたときに少しずつ検証・開発を進めていきます。
+シミュレータ・3D ビューア・エージェントを動かしながら、気が向いたときに少しずつ検証・開発を進めていきます。
+
+## ドキュメント
+
+- [環境構築（docs/setup.md）](docs/setup.md) — Docker / RoboViz の入手・配置 / 依存関係
+- [RoboViz の使い方（docs/roboviz.md）](docs/roboviz.md) — 起動方法・ポート `3200` 設定・ショートカット一覧
+- [ベースコード比較（docs/base-codebases.md）](docs/base-codebases.md) — Python / C++ / Java の代表的な公開ベースコード比較
 
 ## ディレクトリ構成
 
 ```text
 .
 ├── Makefile          # サーバー・RoboViz・デモの起動ショートカット
-├── docs/             # セットアップ手順・ツール使い方ドキュメント
-│   ├── setup.md      # 環境構築（Docker / RoboViz 入手先 / 依存関係）
-│   ├── roboviz.md    # RoboViz の起動方法とショートカット一覧
-│   └── base-codebases.md # 代表的なベースコード（Python / C++ / Java）の比較メモ
+├── docs/             # セットアップ手順・ツール使い方・調査ドキュメント
 ├── notes/            # 調査・実験メモ（LaTeX 等）
 ├── src/
 │   ├── agents/       # エージェント実装（wave_agent.py 等）
@@ -22,7 +25,7 @@ Apple Silicon Mac 上でシミュレータ・3D ビューア・エージェン�
 
 ## クイックスタート
 
-事前に Docker（Docker Desktop / OrbStack）を起動しておき、環境構築がまだの場合は [docs/setup.md](docs/setup.md) を参照してください。
+事前に Docker（Docker Desktop / OrbStack）を起動しておきます。
 
 ### 1. シミュレータサーバー（`rcssserver3d`）を起動
 
@@ -32,7 +35,7 @@ make server
 
 ### 2. 3D ビューア（RoboViz）を起動
 
-別ターミナルで以下を実行します（詳細は [docs/roboviz.md](docs/roboviz.md)）。
+別ターミナルで以下を実行します。
 
 ```bash
 make roboviz
