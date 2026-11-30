@@ -4,13 +4,27 @@
 
 ## 起動方法
 
+### 1. コマンドラインから起動（推奨）
+
 ```bash
 /Applications/RoboViz.app/Contents/MacOS/launcher --serverPort=3200
 ```
 
 ルートディレクトリから `make roboviz` でも起動できます。
 
-> **Note:** RoboViz v2.x のデフォルトポートは MuJoCo 版（`rcssservermj`）向けの `60001` です。`rcssserver3d` に接続する際は必ず `--serverPort=3200` を指定してください。
+> **Note:** RoboViz v2.x のデフォルトポートは MuJoCo 版（`rcssservermj`）向けの `60001` です。`rcssserver3d` に接続する際はポートを `3200` にする必要があります。
+
+### 2. 設定ファイルでデフォルトポートを `3200` に固定する
+
+`/Applications/RoboViz.app` を Finder や Spotlight から直接開いたときも自動で `3200` に繋ぎたい場合は、RoboViz の設定ファイル（`~/.roboviz/config.txt`）の `Default Server` を変更します。
+
+```text
+Default Server : localhost:3200
+```
+
+- `~/.roboviz/config.txt` は RoboViz を一度起動すると生成されます。
+- RoboViz の GUI 設定画面（Server 設定）からデフォルトサーバーのポートを `3200` に変更して保存することでも同じ設定が書き込まれます。
+- 起動時に `--serverPort=3200` を指定した場合は、設定ファイルよりコマンドライン引数が優先されます。
 
 ---
 
