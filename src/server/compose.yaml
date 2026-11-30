@@ -1,0 +1,18 @@
+services:
+  rcssserver3d:
+    image: rcss3d/rcssserver3d:latest
+    container_name: rcssserver3d
+    platform: linux/amd64
+    ports:
+      - "3100:3100"
+      - "3200:3200"
+
+  demo-agent:
+    image: rcss3d/rcssserver3d:latest
+    platform: linux/amd64
+    profiles:
+      - demo
+    depends_on:
+      - rcssserver3d
+    entrypoint: ["rcssagent3d"]
+    command: ["--host=rcssserver3d"]
