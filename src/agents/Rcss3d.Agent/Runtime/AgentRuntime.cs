@@ -44,7 +44,7 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
     private readonly BodyModel _body = new(RobotType.Nao(options.RobotType ?? 0));
 
     /// <summary>試合・時刻などの世界状態。</summary>
-    private readonly WorldModel _world = new();
+    private readonly WorldModel _world = new(teamName: options.TeamName);
 
     /// <summary>首振り（F-10）。<see cref="AgentOptions.HeadTrack"/> 有効時にボディスキルの首目標を上書きする。</summary>
     private readonly HeadSkill _head = new();
@@ -138,10 +138,35 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
         else if (Cycles % StatusIntervalCycles == 0)
         {
             log.WriteLine(FormattableString.Invariant(
-                $"cycle={Cycles} t={_world.ServerTime:F2}s pm={_world.PlayMode} side={_world.Side} fall={_body.FallState} skill={_executor.Current?.Name}"));
+                $"cycle={Cycles} t={_world.ServerTime:F2}s pm={_world.PlayMode} side={_world.Side} fall={_body.FallState} skill={_executor.Current?.Name}{FormatPoseAndBall()}"));
         }
         Cycles++;
         return _effectors.Build();
+    }
+
+    /// <summary>
+    /// 定期ステータスログの追記部分: 自己位置が推定済みなら <c>pos=(x,y,yaw)</c>、ボールが新しく観測済みでフィールド座標があれば
+    /// <c>ball=(bx,by)</c>（いずれも自チーム基準）、サッカーの意思決定器なら状態と歩行の目標指令 <c>state=… cmd=(forward,sideways,turn)</c>。
+    /// いずれも無ければ空文字列。
+    /// </summary>
+    private string FormatPoseAndBall()
+    {
+        var text = string.Empty;
+        var pose = _world.SelfPose;
+        if (pose.HasEstimate)
+        {
+            text += FormattableString.Invariant($" pos=({pose.Position.X:F2},{pose.Position.Y:F2},{pose.YawDeg:F0})");
+        }
+        if (_world.IsBallFresh && _world.Ball.FieldPosition is { } ball)
+        {
+            text += FormattableString.Invariant($" ball=({ball.X:F2},{ball.Y:F2})");
+        }
+        if (decisionMaker is SoccerDecisionMaker soccer)
+        {
+            var cmd = soccer.Walk.TargetCommand;
+            text += FormattableString.Invariant($" state={soccer.State} cmd=({cmd.Forward:F2},{cmd.Sideways:F2},{cmd.Turn:F2})");
+        }
+        return text;
     }
 
     /// <summary>
@@ -182,7 +207,8 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
     }
 
     /// <summary>
-    /// エージェント状態を RoboViz に描画する（F-15）: 頭上注釈と、自己位置の円・向き・状態ラベル、見えているボールと視線を描いて
+    /// エージェント状態を RoboViz に描画する（F-15）: 頭上注釈と、自己位置の円・向き・状態ラベル、見えているボールと視線、
+    /// 他選手（味方はシアン・相手は赤の点）、意思決定器が公開する目標地点と経路（<see cref="IPathDebugInfo"/>）を描いて
     /// バッファを切り替える。自己位置が未推定なら beam 位置に描く。
     /// セット名と絶対座標への反転にチームサイドが必要なため、サイド確定までは描画しない。
     /// </summary>
@@ -223,6 +249,21 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
                 var ballAbs = new Vector3(ball.X * mirror, ball.Y * mirror, ball.Z);
                 _drawer.DrawPoint(set, ballAbs, 8.0f, RgbColor.Orange);
                 _drawer.DrawLine(set, new Vector3(self, pose.Position.Z), ballAbs, 1.0f, RgbColor.Yellow);
+            }
+            foreach (var player in _world.OtherPlayers)
+            {
+                _drawer.DrawPoint(set, new Vector3(player.Position2D * mirror, 0.0f), 8.0f, player.IsTeammate ? RgbColor.Cyan : RgbColor.Red);
+            }
+            if (decisionMaker is IPathDebugInfo { CurrentTarget: { } target } path)
+            {
+                var targetAbs = target * mirror;
+                var waypointAbs = (path.CurrentWaypoint ?? target) * mirror;
+                _drawer.DrawCircle(set, targetAbs, 0.1f, 2.0f, RgbColor.Blue);
+                _drawer.DrawLine(set, new Vector3(self, 0.0f), new Vector3(waypointAbs, 0.0f), 1.0f, RgbColor.Blue);
+                if (waypointAbs != targetAbs)
+                {
+                    _drawer.DrawLine(set, new Vector3(waypointAbs, 0.0f), new Vector3(targetAbs, 0.0f), 1.0f, RgbColor.White);
+                }
             }
         }
         else
