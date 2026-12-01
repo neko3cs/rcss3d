@@ -2,7 +2,6 @@ using Rcss3d.Agent.Communication;
 
 namespace Rcss3d.Agent.Tests;
 
-[TestClass]
 public sealed class SExpParserTests
 {
     private const string Frame =
@@ -13,56 +12,56 @@ public sealed class SExpParserTests
         + "(FRP (n lf) (c 0.01 0.02 -0.02) (f 0.1 0.2 22.5))"
         + "(hear WaveDemo 12.30 self hello)(hear WaveDemo 12.32 -30.5 hi)(Unknown (x 1))";
 
-    [TestMethod]
+    [Fact]
     public void Parse_ReadsTimeAndGameState()
     {
         var p = new SExpParser().Parse(Frame);
 
-        Assert.AreEqual(12.34, p.ServerTime);
-        Assert.IsNotNull(p.GameState);
-        Assert.AreEqual("BeforeKickOff", p.GameState.PlayMode);
-        Assert.AreEqual(TeamSide.Left, p.GameState.Side);
-        Assert.AreEqual(2, p.GameState.Unum);
-        Assert.IsNull(p.GameState.ScoreLeft);
+        p.ServerTime.ShouldBe(12.34);
+        var gameState = p.GameState.ShouldNotBeNull();
+        gameState.PlayMode.ShouldBe("BeforeKickOff");
+        gameState.Side.ShouldBe(TeamSide.Left);
+        gameState.Unum.ShouldBe(2);
+        gameState.ScoreLeft.ShouldBeNull();
     }
 
-    [TestMethod]
+    [Fact]
     public void Parse_AppliesSymmetryFixAndDropsNanJoints()
     {
         var p = new SExpParser().Parse(Frame);
 
-        Assert.HasCount(2, p.JointAngles);
-        Assert.AreEqual(-1.5, p.JointAngles["hj1"]);
-        Assert.AreEqual(45.0, p.JointAngles["raj2"]);
-        Assert.IsFalse(p.JointAngles.ContainsKey("laj1"));
+        p.JointAngles.Count.ShouldBe(2);
+        p.JointAngles["hj1"].ShouldBe(-1.5);
+        p.JointAngles["raj2"].ShouldBe(45.0);
+        p.JointAngles.ContainsKey("laj1").ShouldBeFalse();
     }
 
-    [TestMethod]
+    [Fact]
     public void Parse_ReadsInertialFootVisionAndHear()
     {
         var p = new SExpParser().Parse(Frame);
 
-        Assert.AreEqual(9.81f, p.Accel!.Value.Z, 1e-5f);
-        Assert.AreEqual(-0.02f, p.Gyro!.Value.Y, 1e-5f);
-        Assert.HasCount(1, p.FootForces);
-        Assert.AreEqual(22.5f, p.FootForces[0].Force.Z, 1e-5f);
-        Assert.IsTrue(p.HasVision);
-        Assert.HasCount(2, p.HeardMessages);
-        Assert.IsNull(p.HeardMessages[0].Direction);
-        Assert.AreEqual(-30.5, p.HeardMessages[1].Direction);
-        Assert.AreEqual("hi", p.HeardMessages[1].Message);
+        p.Accel!.Value.Z.ShouldBe(9.81f, 1e-5f);
+        p.Gyro!.Value.Y.ShouldBe(-0.02f, 1e-5f);
+        p.FootForces.Count.ShouldBe(1);
+        p.FootForces[0].Force.Z.ShouldBe(22.5f, 1e-5f);
+        p.HasVision.ShouldBeTrue();
+        p.HeardMessages.Count.ShouldBe(2);
+        p.HeardMessages[0].Direction.ShouldBeNull();
+        p.HeardMessages[1].Direction.ShouldBe(-30.5);
+        p.HeardMessages[1].Message.ShouldBe("hi");
     }
 
-    [TestMethod]
+    [Fact]
     public void Parse_ToleratesTruncatedAndStrayParentheses()
     {
         var p = new SExpParser().Parse(")(time (now 1.0))(HJ (n hj1) (ax 2");
 
-        Assert.AreEqual(1.0, p.ServerTime);
-        Assert.IsEmpty(p.JointAngles);
+        p.ServerTime.ShouldBe(1.0);
+        p.JointAngles.ShouldBeEmpty();
     }
 
-    [TestMethod]
+    [Fact]
     public void Parse_DropsNonFiniteValuesAcrossPerceptors()
     {
         const string frame =
@@ -72,23 +71,23 @@ public sealed class SExpParserTests
 
         var p = new SExpParser().Parse(frame);
 
-        Assert.IsNull(p.ServerTime);
-        Assert.IsNotNull(p.GameState);
-        Assert.IsNull(p.GameState.GameTime);
-        Assert.IsNull(p.GameState.Unum);
-        Assert.AreEqual("PlayOn", p.GameState.PlayMode);
-        Assert.IsNull(p.Gyro);
-        Assert.IsNull(p.Accel);
-        Assert.IsEmpty(p.JointAngles);
+        p.ServerTime.ShouldBeNull();
+        var gameState = p.GameState.ShouldNotBeNull();
+        gameState.GameTime.ShouldBeNull();
+        gameState.Unum.ShouldBeNull();
+        gameState.PlayMode.ShouldBe("PlayOn");
+        p.Gyro.ShouldBeNull();
+        p.Accel.ShouldBeNull();
+        p.JointAngles.ShouldBeEmpty();
     }
 
-    [TestMethod]
+    [Fact]
     public void Parse_DropsHearWithInvalidDirection()
     {
         var p = new SExpParser().Parse("(hear FC-neko3cs 12.30 bogus hi)(hear FC-neko3cs 12.32 self ok)");
 
-        Assert.HasCount(1, p.HeardMessages);
-        Assert.IsNull(p.HeardMessages[0].Direction);
-        Assert.AreEqual("ok", p.HeardMessages[0].Message);
+        p.HeardMessages.Count.ShouldBe(1);
+        p.HeardMessages[0].Direction.ShouldBeNull();
+        p.HeardMessages[0].Message.ShouldBe("ok");
     }
 }
