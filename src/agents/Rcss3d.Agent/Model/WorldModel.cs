@@ -145,7 +145,7 @@ public sealed class WorldModel(ILocalizer? localizer = null)
             : Ball with
             {
                 IsVisible = Ball.IsVisible && vision is null,
-                Confidence = Math.Exp(-age / BallConfidenceTimeConstant),
+                Confidence = Math.Exp(-Math.Max(0.0, age) / BallConfidenceTimeConstant), // 時刻の巻き戻りで 1 を超えないように
             };
     }
 }
