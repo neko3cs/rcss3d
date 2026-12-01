@@ -1,0 +1,61 @@
+using System.Globalization;
+
+namespace Rcss3d.Agent.Runtime;
+
+public sealed record AgentOptions
+{
+    public string Host { get; init; } = "127.0.0.1";
+
+    public int Port { get; init; } = 3100;
+
+    public string TeamName { get; init; } = "WaveDemo";
+
+    public int Unum { get; init; } = 2;
+
+    /// <summary>Hetero NAO type 0–4, or <c>null</c> for the standard <c>nao.rsg</c> scene.</summary>
+    public int? RobotType { get; init; }
+
+    public double BeamX { get; init; } = -2.0;
+
+    public double BeamY { get; init; }
+
+    public double BeamRotation { get; init; }
+
+    public const string Usage =
+        "Usage: Rcss3d.Agent [--host <host>] [--port <port>] [--team <name>] [--unum <1-11>] [--type <0-4>] [--beam <x> <y> <rot>]";
+
+    public static AgentOptions Parse(IReadOnlyList<string> args)
+    {
+        var options = new AgentOptions();
+        for (var i = 0; i < args.Count; i++)
+        {
+            string Next() => i + 1 < args.Count ? args[++i] : throw new ArgumentException($"Missing value for {args[i]}.");
+            options = args[i] switch
+            {
+                "--host" => options with { Host = Next() },
+                "--port" => options with { Port = ParseInt(Next(), 1, 65535, "--port") },
+                "--team" => options with { TeamName = ValidateTeam(Next()) },
+                "--unum" => options with { Unum = ParseInt(Next(), 1, 11, "--unum") },
+                "--type" => options with { RobotType = ParseInt(Next(), 0, 4, "--type") },
+                "--beam" => options with { BeamX = ParseDouble(Next()), BeamY = ParseDouble(Next()), BeamRotation = ParseDouble(Next()) },
+                _ => throw new ArgumentException($"Unknown option '{args[i]}'."),
+            };
+        }
+        return options;
+    }
+
+    private static int ParseInt(string text, int min, int max, string name) =>
+        int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) && v >= min && v <= max
+            ? v
+            : throw new ArgumentException($"{name} must be an integer in [{min}, {max}].");
+
+    private static double ParseDouble(string text) =>
+        double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v)
+            ? v
+            : throw new ArgumentException($"'{text}' is not a number.");
+
+    private static string ValidateTeam(string name) =>
+        name.Length > 0 && name.All(c => c is > ' ' and <= '~' and not '(' and not ')')
+            ? name
+            : throw new ArgumentException("--team must be non-empty printable ASCII without spaces or parentheses.");
+}

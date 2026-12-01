@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Rcss3d.Agent.Tests/Rcss3d.Agent.Tests.csproj" />
+  <Project Path="Rcss3d.Agent/Rcss3d.Agent.csproj" />
+</Solution>
