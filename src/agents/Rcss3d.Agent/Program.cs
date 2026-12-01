@@ -1,6 +1,8 @@
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using Rcss3d.Agent.Decision;
+using Rcss3d.Agent.Drawing;
+using Rcss3d.Agent.Model;
 using Rcss3d.Agent.Runtime;
 
 AgentOptions options;
@@ -25,7 +27,9 @@ using var sigint = PosixSignalRegistration.Create(PosixSignal.SIGINT, Stop);
 using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);
 
 var log = Console.Out;
-var runtime = new AgentRuntime(options, new WaveDecisionMaker(), log);
+using var drawer = CreateDrawer(options, log);
+var decisionMaker = new BasicDecisionMaker(RobotType.Nao(options.RobotType ?? 0));
+var runtime = new AgentRuntime(options, decisionMaker, log, drawer);
 try
 {
     await runtime.RunAsync(cts.Token);
@@ -40,4 +44,23 @@ catch (Exception ex) when (ex is SocketException or EndOfStreamException or IOEx
 {
     Console.Error.WriteLine($"Connection error after {runtime.Cycles} cycles: {ex.Message}");
     return 1;
+}
+
+static IRoboVizDrawer CreateDrawer(AgentOptions options, TextWriter log)
+{
+    if (!options.Draw)
+    {
+        return NullRoboVizDrawer.Instance;
+    }
+    try
+    {
+        var drawer = new RoboVizDrawer(options.DrawHost, options.DrawPort);
+        log.WriteLine($"RoboViz drawing enabled ({options.DrawHost}:{options.DrawPort}).");
+        return drawer;
+    }
+    catch (SocketException ex)
+    {
+        log.WriteLine($"Warning: RoboViz drawing disabled ({ex.Message}).");
+        return NullRoboVizDrawer.Instance;
+    }
 }
