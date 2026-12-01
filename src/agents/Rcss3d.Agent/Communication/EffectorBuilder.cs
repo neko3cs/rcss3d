@@ -4,20 +4,22 @@ using Rcss3d.Agent.Model;
 
 namespace Rcss3d.Agent.Communication;
 
-/// <summary>Builds the outgoing effector S-expression for one cycle. Always terminates with <c>(syn)</c>.</summary>
+/// <summary>1 サイクル分の送信用エフェクタ S 式を組み立てる。末尾は必ず <c>(syn)</c>。</summary>
 public sealed class EffectorBuilder
 {
+    /// <summary>組み立て中のメッセージ。</summary>
     private readonly StringBuilder _sb = new();
 
-    /// <summary>Adds a hinge velocity command. <paramref name="velocity"/> is rad/s in internal convention.</summary>
+    /// <summary>ヒンジ関節の速度指令を追加する。<paramref name="velocity"/> は rad/s・内部表現（非有限値は 0）。</summary>
     public EffectorBuilder AddJointVelocity(JointInfo joint, double velocity)
     {
         var finite = double.IsFinite(velocity) ? velocity : 0.0;
-        var serverVelocity = JointSymmetry.Apply(joint.Perceptor, finite) + 0.0; // + 0.0 turns -0 into 0
+        var serverVelocity = JointSymmetry.Apply(joint.Perceptor, finite) + 0.0; // + 0.0 で -0 を 0 にし "-0" 出力を防ぐ
         _sb.Append(CultureInfo.InvariantCulture, $"({joint.Effector} {serverVelocity:0.#####})");
         return this;
     }
 
+    /// <summary><c>beam</c> 指令を追加する。x/y は m（自チーム基準）、向きは deg。非有限値は 0 に置き換える。</summary>
     public EffectorBuilder AddBeam(double x, double y, double rotationDeg)
     {
         var bx = double.IsFinite(x) ? x : 0.0;
@@ -28,10 +30,10 @@ public sealed class EffectorBuilder
     }
 
     /// <summary>
-    /// Adds a <c>say</c> command (specification §1.7). Besides the 1–20 printable ASCII characters without spaces or
-    /// parentheses, sequences known to truncate the message are rejected: <c>'</c>, <c>"</c>, a trailing or repeated
-    /// <c>\</c>, and a leading <c>;</c> (FCP <c>Radio.py</c>).
+    /// <c>say</c> 指令を追加する（仕様 §1.7）。空白・括弧を含まない 1〜20 文字の印字可能 ASCII に加え、メッセージが
+    /// 切り詰められる <c>'</c>、<c>"</c>、末尾または連続する <c>\</c>、先頭の <c>;</c> を拒否する（FCP <c>Radio.py</c>）。
     /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="message"/> が上記の制約に違反する。</exception>
     public EffectorBuilder AddSay(string message)
     {
         if (message.Length is 0 or > 20 || !message.All(c => c is >= '!' and <= '~' and not '(' and not ')'))
@@ -47,7 +49,7 @@ public sealed class EffectorBuilder
         return this;
     }
 
-    /// <summary>Returns the message with the trailing <c>(syn)</c> and resets the builder.</summary>
+    /// <summary>末尾に <c>(syn)</c> を付けたメッセージを返し、ビルダーを空に戻す。</summary>
     public string Build()
     {
         _sb.Append("(syn)");
@@ -56,9 +58,11 @@ public sealed class EffectorBuilder
         return result;
     }
 
+    /// <summary>ロボットモデル読み込みの <c>scene</c> 指令を作る（<c>null</c> なら標準 <c>nao.rsg</c>、それ以外は異種タイプ）。</summary>
     public static string Scene(int? robotType) => robotType is { } type
         ? $"(scene rsg/agent/nao/nao_hetero.rsg {type})"
         : "(scene rsg/agent/nao/nao.rsg)";
 
+    /// <summary>背番号とチーム名を登録する <c>init</c> 指令を作る。</summary>
     public static string Init(int unum, string teamName) => $"(init (unum {unum})(teamname {teamName}))";
 }

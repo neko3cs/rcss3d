@@ -7,8 +7,10 @@ namespace Rcss3d.Agent.Tests;
 /// <summary>テストで使うサーバーフレーム・身体モデル・世界モデルの組み立てヘルパー。</summary>
 internal static class TestFrames
 {
+    /// <summary>テストフレーム解釈用の共有 S 式パーサ。</summary>
     private static readonly SExpParser Parser = new();
 
+    /// <summary>生の S 式文字列を <see cref="Perception"/> にパースする。</summary>
     public static Perception Parse(string frame) => Parser.Parse(frame);
 
     /// <summary>胴体の加速度計 <c>ACC</c> だけを含むフレーム。</summary>
@@ -32,6 +34,7 @@ internal static class TestFrames
     /// <summary>仰向けの転倒が確定した身体モデル。</summary>
     public static BodyModel FallenBackBody() => BodyAfter(20, 0, 9.8, 0.3);
 
+    /// <summary>指定したサーバー時刻・プレイモードで初期化した世界モデルを返す。</summary>
     public static WorldModel World(double serverTime, string playMode = "PlayOn") =>
         Update(new WorldModel(), serverTime, playMode);
 

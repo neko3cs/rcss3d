@@ -1,16 +1,17 @@
 namespace Rcss3d.Agent.Communication;
 
 /// <summary>
-/// Left/right symmetry fix (specification §1.4.1). These joints rotate around an axis opposite
-/// to their mirror counterpart, so their sign is flipped on both the perceptor and effector side
-/// (FCP <c>Robot.FIX_PERCEPTOR_SET</c>). Only the communication boundary may use this class.
+/// 左右対称性の補正（仕様 §1.4.1）。これらの関節は鏡像側と逆向きの軸で回転するため、知覚器・エフェクタの両方で
+/// 符号を反転する（FCP <c>Robot.FIX_PERCEPTOR_SET</c>）。通信境界以外からは使わないこと。
 /// </summary>
 public static class JointSymmetry
 {
+    /// <summary>符号反転が必要な関節の知覚器名。</summary>
     private static readonly HashSet<string> FlippedPerceptors = ["rlj2", "rlj6", "raj2", "laj3", "laj4"];
 
+    /// <summary>符号反転が必要な関節か。</summary>
     public static bool IsFlipped(string perceptor) => FlippedPerceptors.Contains(perceptor);
 
-    /// <summary>Converts between server and internal convention (the operation is its own inverse).</summary>
+    /// <summary>サーバー表現と内部表現を相互変換する（自己逆変換）。</summary>
     public static double Apply(string perceptor, double value) => IsFlipped(perceptor) ? -value : value;
 }

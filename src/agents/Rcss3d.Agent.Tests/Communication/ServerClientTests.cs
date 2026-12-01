@@ -44,9 +44,13 @@ public static class ServerClientTests
     /// <summary>ループバック上で <see cref="ServerClient"/> と疑似サーバーを接続した組。</summary>
     private sealed class LoopbackConnection : IAsyncDisposable
     {
+        /// <summary>疑似サーバー側の TCP リスナー。</summary>
         private readonly TcpListener _listener;
+
+        /// <summary>疑似サーバー側が受理したクライアント接続。</summary>
         private readonly TcpClient _server;
 
+        /// <summary>接続済みのリスナー・クライアント・疑似サーバーを束ねる。</summary>
         private LoopbackConnection(TcpListener listener, ServerClient client, TcpClient server)
         {
             _listener = listener;
@@ -55,10 +59,13 @@ public static class ServerClientTests
             ServerStream = server.GetStream();
         }
 
+        /// <summary>テスト対象の <see cref="ServerClient"/>。</summary>
         public ServerClient Client { get; }
 
+        /// <summary>疑似サーバー側の送受信ストリーム。</summary>
         public NetworkStream ServerStream { get; }
 
+        /// <summary>空きポートで疑似サーバーを起動し、クライアントを接続する。</summary>
         public static async Task<LoopbackConnection> OpenAsync(CancellationToken cancellationToken)
         {
             var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -70,6 +77,7 @@ public static class ServerClientTests
             return new LoopbackConnection(listener, client, await acceptTask);
         }
 
+        /// <inheritdoc />
         public async ValueTask DisposeAsync()
         {
             await ServerStream.DisposeAsync();

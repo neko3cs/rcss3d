@@ -1,43 +1,44 @@
 namespace Rcss3d.Agent.Skill;
 
 /// <summary>
-/// Get-up keyframe motions. Slot data is taken from FCPCodebase <c>behaviors/slot/r{type}/Get_Up_Front.xml</c>,
-/// <c>Get_Up_Back.xml</c> and <c>behaviors/slot/common/Flip.xml</c>. FCP angles already use the symmetry-corrected
-/// convention (<c>Robot.FIX_PERCEPTOR_SET</c>), which is identical to our internal convention, so no flip is applied.
-/// Like FCP <c>Get_Up.py</c>, every motion starts from the "Zero" pose and waits briefly for the body to settle.
+/// 起き上がりキーフレームモーション集。スロットデータは FCPCodebase の <c>behaviors/slot/r{type}/Get_Up_Front.xml</c>・
+/// <c>Get_Up_Back.xml</c>・<c>behaviors/slot/common/Flip.xml</c> 由来。FCP の角度は対称補正済み（<c>Robot.FIX_PERCEPTOR_SET</c>）で
+/// 内部表現と一致するため反転しない。FCP <c>Get_Up.py</c> 同様、各モーションは Zero 姿勢から始め、姿勢の安定を短く待つ。
 /// </summary>
 public static class GetUpMotions
 {
-    /// <summary>Joint order of FCP slot files (<c>Robot.MAP_PERCEPTOR_TO_INDEX</c>, indices 0–21).</summary>
+    /// <summary>FCP スロットファイルの関節順（<c>Robot.MAP_PERCEPTOR_TO_INDEX</c>、インデックス 0〜21）。</summary>
     internal static readonly string[] FcpJointOrder =
     [
         "hj1", "hj2", "llj1", "rlj1", "llj2", "rlj2", "llj3", "rlj3", "llj4", "rlj4", "llj5", "rlj5",
         "llj6", "rlj6", "laj1", "raj1", "laj2", "raj2", "laj3", "raj3", "laj4", "raj4",
     ];
 
-    /// <summary>Time to move into the Zero pose (s).</summary>
+    /// <summary>Zero 姿勢へ移行する時間（s）。</summary>
     public const double ZeroMoveTime = 0.4;
 
-    /// <summary>Time to hold the Zero pose so the body settles before the motion (s).</summary>
+    /// <summary>モーション前に姿勢を安定させるため Zero 姿勢を保持する時間（s）。</summary>
     public const double ZeroSettleTime = 0.3;
 
-    /// <summary>Time to hold the final pose so the fall detector confirms the new posture (s).</summary>
+    /// <summary>転倒判定が新姿勢を確定できるよう最終姿勢を保持する時間（s）。</summary>
     public const double FinalHoldTime = 0.4;
 
-    /// <summary>FCP <c>Poses.py</c> "Zero": neutral pose with arms down.</summary>
+    /// <summary>FCP <c>Poses.py</c> の Zero 姿勢（腕を下ろした中立姿勢、deg・内部表現）。</summary>
     public static IReadOnlyDictionary<string, double> ZeroPose { get; } = CreateZeroPose();
 
-    /// <summary>Get up from lying face down.</summary>
+    /// <summary>うつ伏せから起き上がるスロット列を返す。</summary>
+    /// <param name="robotType">NAO 異種タイプ（0〜4）。</param>
     public static IReadOnlyList<KeyframeSlot> GetUpFront(int robotType) =>
         ComposeGetUp(SelectByType(robotType, FrontType0, FrontType1, FrontType2, FrontType3, FrontType4));
 
-    /// <summary>Get up from lying on the back.</summary>
+    /// <summary>仰向けから起き上がるスロット列を返す。</summary>
+    /// <param name="robotType">NAO 異種タイプ（0〜4）。</param>
     public static IReadOnlyList<KeyframeSlot> GetUpBack(int robotType) =>
         ComposeGetUp(SelectByType(robotType, BackType0, BackType1, BackType2, BackType3, BackType4));
 
     /// <summary>
-    /// Roll from a side onto the front/back (FCP <c>Flip.xml</c>); afterwards the posture is re-evaluated and
-    /// <see cref="GetUpFront"/> / <see cref="GetUpBack"/> takes over.
+    /// 横倒しからうつ伏せ／仰向けへ転がるスロット列を返す（FCP <c>Flip.xml</c>）。その後は姿勢を再判定し
+    /// <see cref="GetUpFront"/> / <see cref="GetUpBack"/> に引き継ぐ。
     /// </summary>
     public static IReadOnlyList<KeyframeSlot> Flip() =>
         ComposeFlip(
@@ -46,10 +47,11 @@ public static class GetUpMotions
             new KeyframeSlot(0.30, new Dictionary<string, double> { ["laj2"] = 80, ["raj2"] = 80 }),
         ]);
 
+    /// <summary>Zero 姿勢への移行・安定待ち、本体モーション、直立までの立ち上がりを連結する。</summary>
     private static KeyframeSlot[] ComposeGetUp(IReadOnlyList<KeyframeSlot> motion)
     {
-        // FCP get-up motions end in a deep crouch; shift weight forward (arms forward, ankles flexed)
-        // and rise smoothly through two intermediate stances before straightening to upright.
+        // FCP の起き上がりは深いしゃがみで終わるため、重心を前へ移して（腕を前・足首を屈曲）
+        // 2 段階の中間姿勢を経て滑らかに直立へ戻す。
         var crouchForward = new Dictionary<string, double>(ZeroPose)
         {
             ["llj3"] = 55.0, ["rlj3"] = 55.0,
@@ -76,6 +78,7 @@ public static class GetUpMotions
         ];
     }
 
+    /// <summary>Zero 姿勢への移行・安定待ち、本体モーション、最終姿勢の保持を連結する。</summary>
     private static KeyframeSlot[] ComposeFlip(IReadOnlyList<KeyframeSlot> motion)
     {
         var final = new Dictionary<string, double>(ZeroPose);
@@ -95,6 +98,8 @@ public static class GetUpMotions
         ];
     }
 
+    /// <summary>ロボットタイプに対応するモーションを選ぶ。</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="robotType"/> が範囲外。</exception>
     private static KeyframeSlot[] SelectByType(int robotType, params KeyframeSlot[][] byType)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(robotType);
@@ -102,6 +107,7 @@ public static class GetUpMotions
         return byType[robotType];
     }
 
+    /// <summary>Zero 姿勢（腕 <c>aj1</c> = −90°、<c>aj3</c> = 90°、他は 0°）を生成する。</summary>
     private static Dictionary<string, double> CreateZeroPose()
     {
         var pose = FcpJointOrder.ToDictionary(j => j, _ => 0.0);
@@ -110,7 +116,7 @@ public static class GetUpMotions
         return pose;
     }
 
-    /// <summary>Creates a slot from 22 angles in FCP joint order.</summary>
+    /// <summary>FCP 関節順の 22 個の角度（deg）からスロットを作成する。</summary>
     private static KeyframeSlot Slot(double duration, params double[] fcpOrderedAngles)
     {
         if (fcpOrderedAngles.Length != FcpJointOrder.Length)
@@ -125,8 +131,9 @@ public static class GetUpMotions
         return new KeyframeSlot(duration, targets);
     }
 
-    // ---- Generated from FCPCodebase behaviors/slot/r{0..4}/Get_Up_{Front,Back}.xml (angles in FCP joint order) ----
+    // ---- FCPCodebase behaviors/slot/r{0..4}/Get_Up_{Front,Back}.xml から生成（角度は FCP 関節順） ----
 
+    /// <summary>タイプ 0 のうつ伏せからの起き上がり本体。</summary>
     private static readonly KeyframeSlot[] FrontType0 =
     [
         Slot(0.2, 0.0, 0.0, -4.976922, -4.976922, 14.641327, 14.641327, 6.7912245, 6.7912245, -0.386917, -0.386917, 0.23039937, 0.23039937, -5.228052, -5.228052, 23.919197, 23.919197, 9.847563, 9.847563, -6.9379196, -6.9379196, -16.700315, -16.700315),
@@ -140,6 +147,7 @@ public static class GetUpMotions
         Slot(0.4, 0.0, 0.0, -0.702901, -0.702901, 7.3007526, 7.3007526, 36.762917, 36.762917, -102.52497, -102.52497, 65.24182, 65.24182, 7.8809857, 7.8809857, -117.089615, -117.089615, 37.752632, 37.752632, 47.93907, 47.93907, -8.804468, -8.804468),
     ];
 
+    /// <summary>タイプ 0 の仰向けからの起き上がり本体。</summary>
     private static readonly KeyframeSlot[] BackType0 =
     [
         Slot(0.02, 0.0, 0.0, -35.454876, -35.454876, 9.4003105, 9.4003105, 106.73567, 106.73567, 23.08675, 23.08675, -19.941034, -19.941034, 8.216015, 8.216015, 57.021896, 57.021896, -64.761406, -64.761406, -120.64462, -120.64462, 85.76495, 85.76495),
@@ -150,6 +158,7 @@ public static class GetUpMotions
         Slot(0.14964306950470477, 0.0, 0.0, 2.0762901, 2.0762901, 53.06344, 53.06344, 138.88753, 138.88753, -131.63484, -131.63484, 31.228016, 31.228016, -13.720424, -13.720424, 43.981934, 43.981934, -0.4473343, -0.4473343, 13.684681, 13.684681, -15.960043, -15.960043),
     ];
 
+    /// <summary>タイプ 1 のうつ伏せからの起き上がり本体。</summary>
     private static readonly KeyframeSlot[] FrontType1 =
     [
         Slot(0.04, 0.0, 0.0, 0.03765949, 0.03765949, 6.7361, 6.7361, 7.144582, 7.144582, 3.2917228, 3.2917228, 0.2270207, 0.2270207, -0.62398136, -0.62398136, 11.943922, 11.943922, 36.128757, 36.128757, 1.7096568, 1.7096568, -10.422138, -10.422138),
@@ -163,6 +172,7 @@ public static class GetUpMotions
         Slot(0.38, 0.0, 0.0, -1.9032228, -1.9032228, 25.761885, 25.761885, 37.294437, 37.294437, -92.91941, -92.91941, 54.069553, 54.069553, 3.6394153, 3.6394153, -115.9809, -115.9809, 30.516266, 30.516266, 67.11856, 67.11856, 75.0, 75.0),
     ];
 
+    /// <summary>タイプ 1 の仰向けからの起き上がり本体。</summary>
     private static readonly KeyframeSlot[] BackType1 =
     [
         Slot(0.02, 0.0, 0.0, -33.468, -33.468, 32.57773, 32.57773, 59.169636, 59.169636, 9.965677, 9.965677, -2.0611076, -2.0611076, 0.4622302, 0.4622302, 59.513363, 59.513363, -65.481674, -65.481674, -40.493507, -40.493507, 173.76538, 173.76538),
@@ -173,6 +183,7 @@ public static class GetUpMotions
         Slot(0.16, 0.0, 0.0, -3.9309306, -3.9309306, 28.753582, 28.753582, 73.12465, 73.12465, -133.79837, -133.79837, 37.535084, 37.535084, 5.768486, 5.768486, -69.01422, -69.01422, 50.282738, 50.282738, 51.603962, 51.603962, 80.4043, 80.4043),
     ];
 
+    /// <summary>タイプ 2 のうつ伏せからの起き上がり本体。</summary>
     private static readonly KeyframeSlot[] FrontType2 =
     [
         Slot(0.16, 0.0, 0.0, 4.6313915, 4.6313915, -11.846246, -11.846246, 8.745557, 8.745557, -1.8197118, -1.8197118, 1.359597, 1.359597, 16.82137, 16.82137, 21.83775, 21.83775, -27.174564, -27.174564, -12.889872, -12.889872, -14.989797, -14.989797),
@@ -186,6 +197,7 @@ public static class GetUpMotions
         Slot(0.42, 0.0, 0.0, -1.136161, -1.136161, 28.925074, 28.925074, 35.894753, 35.894753, -94.40036, -94.40036, 57.54773, 57.54773, -4.952044, -4.952044, -123.39889, -123.39889, 18.326159, 18.326159, 65.677376, 65.677376, -21.766216, -21.766216),
     ];
 
+    /// <summary>タイプ 2 の仰向けからの起き上がり本体。</summary>
     private static readonly KeyframeSlot[] BackType2 =
     [
         Slot(0.028081112120805277, 0.0, 0.0, -24.101269, -24.101269, 32.993332, 32.993332, 110.35986, 110.35986, 1.8788892, 1.8788892, 80.01187, 80.01187, 9.717135, 9.717135, 51.12714, 51.12714, 42.79977, 42.79977, -86.264915, -86.264915, 33.84708, 33.84708),
@@ -196,6 +208,7 @@ public static class GetUpMotions
         Slot(0.15631983125111132, 0.0, 0.0, -1.2392063, -1.2392063, 50.825813, 50.825813, 81.91005, 81.91005, -114.5607, -114.5607, 46.413334, 46.413334, -11.515432, -11.515432, -17.704185, -17.704185, 11.881702, 11.881702, 116.02219, 116.02219, 85.50837, 85.50837),
     ];
 
+    /// <summary>タイプ 3 のうつ伏せからの起き上がり本体。</summary>
     private static readonly KeyframeSlot[] FrontType3 =
     [
         Slot(0.02, 0.0, 0.0, -12.640889, -12.640889, 4.646634, 4.646634, 17.342707, 17.342707, 3.5387506, 3.5387506, 3.3997679, 3.3997679, 0.6578274, 0.6578274, -8.817135, -8.817135, 61.96675, 61.96675, 1.5812168, 1.5812168, -8.415477, -8.415477),
@@ -209,6 +222,7 @@ public static class GetUpMotions
         Slot(0.4, 0.0, 0.0, -1.6223584, -1.6223584, 24.222506, 24.222506, 38.50319, 38.50319, -93.59837, -93.59837, 53.80671, 53.80671, -2.3789244, -2.3789244, -119.351814, -119.351814, 0.0, 0.0, 67.36445, 67.36445, 90.0, 90.0),
     ];
 
+    /// <summary>タイプ 3 の仰向けからの起き上がり本体。</summary>
     private static readonly KeyframeSlot[] BackType3 =
     [
         Slot(0.02, 0.0, 0.0, -38.572456, -38.572456, 10.999639, 10.999639, 77.6285, 77.6285, -15.158332, -15.158332, -35.486084, -35.486084, 2.6835575, 2.6835575, 73.84404, 73.84404, -54.934566, -54.934566, -113.41597, -113.41597, 78.12353, 78.12353),
@@ -219,6 +233,7 @@ public static class GetUpMotions
         Slot(0.18, 0.0, 0.0, -0.6814623, -0.6814623, 35.28643, 35.28643, 75.47946, 75.47946, -132.41306, -132.41306, 46.746563, 46.746563, -8.374908, -8.374908, -20.005192, -20.005192, 9.418695, 9.418695, 186.1502, 186.1502, 133.16562, 133.16562),
     ];
 
+    /// <summary>タイプ 4 のうつ伏せからの起き上がり本体。</summary>
     private static readonly KeyframeSlot[] FrontType4 =
     [
         Slot(0.16, 0.0, 0.0, 4.6313915, 4.6313915, -11.846246, -11.846246, 8.745557, 8.745557, -1.8197118, -1.8197118, 1.359597, 1.359597, 16.82137, 16.82137, 21.83775, 21.83775, -27.174564, -27.174564, -12.889872, -12.889872, -14.989797, -14.989797),
@@ -232,6 +247,7 @@ public static class GetUpMotions
         Slot(0.42, 0.0, 0.0, -1.136161, -1.136161, 28.925074, 28.925074, 35.894753, 35.894753, -94.40036, -94.40036, 57.54773, 57.54773, -4.952044, -4.952044, -123.39889, -123.39889, 18.326159, 18.326159, 65.677376, 65.677376, -21.766216, -21.766216),
     ];
 
+    /// <summary>タイプ 4 の仰向けからの起き上がり本体。</summary>
     private static readonly KeyframeSlot[] BackType4 =
     [
         Slot(0.02, 0.0, 0.0, -48.405083, -48.405083, 33.774643, 33.774643, 100.784706, 100.784706, 7.756978, 7.756978, -23.10689, -23.10689, 85.49136, 85.49136, 38.31756, 38.31756, -67.331825, -67.331825, 22.26954, 22.26954, 74.803024, 74.803024),

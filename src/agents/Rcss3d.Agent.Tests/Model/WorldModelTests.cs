@@ -7,6 +7,7 @@ namespace Rcss3d.Agent.Tests.Model;
 /// <summary>世界モデル: 時刻・ゲーム状態を保持し、beam 可能なプレイモードを判定する（仕様 §1.3.1・§1.5）。</summary>
 public static class WorldModelTests
 {
+    /// <summary>S 式フレームをパースして世界モデルへ反映する。</summary>
     private static void Feed(WorldModel world, string frame) =>
         world.Update(Parse(frame), new BodyModel(RobotType.Nao()));
 
