@@ -1,10 +1,11 @@
 using Rcss3d.Agent.Decision;
 using Rcss3d.Agent.Model;
+using Rcss3d.Agent.Skill;
 using static Rcss3d.Agent.Tests.TestFrames;
 
 namespace Rcss3d.Agent.Tests.Decision;
 
-/// <summary>基本行動選択（F-12, 仕様 §3.1）: 立っていれば手振り、転倒していれば向きに応じた起き上がりを選ぶ。</summary>
+/// <summary>基本行動選択（F-12, 仕様 §3.1）: 立っていれば手振り（歩行指令があれば歩行）、転倒していれば向きに応じた起き上がりを選ぶ。</summary>
 public static class BasicDecisionMakerTests
 {
     public class 試合中の転倒方向に応じて起き上がりスキルを選択する
@@ -57,6 +58,40 @@ public static class BasicDecisionMakerTests
             decision.SelectSkill(world, upright).Name.ShouldBe("FallTest(back)");
             decision.SelectSkill(world, FallenBackBody()).ShouldBeSameAs(decision.GetUpBack);
             decision.SelectSkill(world, upright).ShouldBeSameAs(decision.Wave);
+        }
+    }
+
+    public class 歩行指令があれば直立中は歩行スキルを選択する
+    {
+        [Fact]
+        public void 直立中は指令を設定した歩行を選び指令がなければ歩行スキルを持たない()
+        {
+            var command = new WalkCommand(0.8, 0.0, -0.2);
+            var decision = new BasicDecisionMaker(RobotType.Nao(), walkCommand: command);
+
+            decision.SelectSkill(World(10.0), UprightBody()).ShouldBeSameAs(decision.Walk);
+            decision.Walk!.TargetCommand.ShouldBe(command);
+            new BasicDecisionMaker(RobotType.Nao()).Walk.ShouldBeNull();
+        }
+
+        [Fact]
+        public void 転倒したら起き上がりを選び起き上がった後は歩行へ復帰する()
+        {
+            var decision = new BasicDecisionMaker(RobotType.Nao(), walkCommand: new WalkCommand(1.0, 0.0, 0.0));
+            var world = World(10.0);
+
+            decision.SelectSkill(world, UprightBody()).ShouldBeSameAs(decision.Walk);
+            decision.SelectSkill(world, FallenBackBody()).ShouldBeSameAs(decision.GetUpBack);
+            decision.SelectSkill(world, UprightBody()).ShouldBeSameAs(decision.Walk);
+        }
+
+        [Fact]
+        public void beam可能なプレイモードや姿勢が未確定のときは歩かず手振りを選ぶ()
+        {
+            var decision = new BasicDecisionMaker(RobotType.Nao(), walkCommand: new WalkCommand(1.0, 0.0, 0.0));
+
+            decision.SelectSkill(World(10.0, "BeforeKickOff"), UprightBody()).ShouldBeSameAs(decision.Wave);
+            decision.SelectSkill(World(10.0), new BodyModel(RobotType.Nao())).ShouldBeSameAs(decision.Wave);
         }
     }
 }
