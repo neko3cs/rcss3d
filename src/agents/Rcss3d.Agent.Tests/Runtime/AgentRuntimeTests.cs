@@ -1,0 +1,140 @@
+using System.Globalization;
+using System.Numerics;
+using Rcss3d.Agent.Communication;
+using Rcss3d.Agent.Decision;
+using Rcss3d.Agent.Drawing;
+using Rcss3d.Agent.Model;
+using Rcss3d.Agent.Runtime;
+
+namespace Rcss3d.Agent.Tests.Runtime;
+
+/// <summary>実行ループ（アーキテクチャ §4）: 1 フレーム受信ごとに 1 フレームの送信メッセージを作る。</summary>
+public static class AgentRuntimeTests
+{
+    public class beam可能なプレイモードで配置と姿勢をリセットする
+    {
+        [Fact]
+        public void モードに入った最初のサイクルだけbeamし関節指令とsynは毎サイクル送る()
+        {
+            var runtime = new AgentRuntime(new AgentOptions(), new WaveDecisionMaker(), TextWriter.Null);
+            const string beforeKickOff = "(time (now 0.02))(GS (t 0) (pm BeforeKickOff))(HJ (n hj1) (ax 0))";
+
+            var first = runtime.StepOnce(beforeKickOff);
+            var second = runtime.StepOnce(beforeKickOff);
+
+            first.ShouldStartWith("(beam -2 0 0)(he1 ", Case.Sensitive);
+            second.ShouldNotContain("beam", Case.Sensitive);
+            second.ShouldEndWith("(syn)", Case.Sensitive);
+            runtime.Cycles.ShouldBe(2);
+        }
+
+        [Fact]
+        public void 転倒していれば待機時間をおいて再びbeamしプレイモードが変わればすぐbeamする()
+        {
+            var runtime = new AgentRuntime(new AgentOptions(), new WaveDecisionMaker(), TextWriter.Null);
+            const string beforeKickOffUpright = "(time (now 0.02))(GS (t 0) (pm BeforeKickOff))(ACC (n torso) (a 0 0 9.81))";
+            const string beforeKickOffFallen = "(time (now 0.02))(GS (t 0) (pm BeforeKickOff))(ACC (n torso) (a 9.8 0 0.5))";
+            const string goalLeft = "(time (now 0.02))(GS (t 10) (pm Goal_Left))(ACC (n torso) (a 0 0 9.81))";
+
+            runtime.StepOnce(beforeKickOffUpright).ShouldStartWith("(beam ", Case.Sensitive);
+            runtime.StepOnce(beforeKickOffFallen).ShouldNotContain("beam", Case.Sensitive); // 待機時間内
+
+            for (var i = 0; i < 48; i++)
+            {
+                runtime.StepOnce(beforeKickOffFallen).ShouldNotContain("beam", Case.Sensitive);
+            }
+            runtime.StepOnce(beforeKickOffFallen).ShouldStartWith("(beam ", Case.Sensitive); // 50 サイクルの待機が明けた
+
+            runtime.StepOnce(goalLeft).ShouldStartWith("(beam ", Case.Sensitive); // プレイモードが変わった
+        }
+
+        [Fact]
+        public void 実行中の起き上がりを打ち切ってすぐ手振りに切り替える()
+        {
+            using var log = new StringWriter();
+            var decision = new BasicDecisionMaker(RobotType.Nao());
+            var runtime = new AgentRuntime(new AgentOptions { Draw = false }, decision, log);
+
+            // PlayOn 中に仰向けが確定し GetUpBack が始まる。
+            for (var i = 0; i < 10; i++)
+            {
+                runtime.StepOnce(string.Create(CultureInfo.InvariantCulture,
+                    $"(time (now {1.0 + i * 0.02:F2}))(GS (t 1) (pm PlayOn))(ACC (n torso) (a 0 9.8 0.3))"));
+            }
+            log.ToString().ShouldContain("-> GetUpBack", Case.Sensitive);
+
+            // Goal_Left へ遷移すると beam し、直ちに Wave へ切り替わらなければならない。
+            var msg = runtime.StepOnce("(time (now 2.00))(GS (t 2) (pm Goal_Left))(ACC (n torso) (a 0 9.8 0.3))");
+            msg.ShouldStartWith("(beam ", Case.Sensitive);
+            log.ToString().ShouldContain("GetUpBack -> Wave", Case.Sensitive);
+        }
+    }
+
+    public class チームサイド未確定時に警告を出力する
+    {
+        [Fact]
+        public void 規定サイクルを過ぎてもサイドが不明なら警告をログに出す()
+        {
+            using var log = new StringWriter();
+            var runtime = new AgentRuntime(new AgentOptions(), new WaveDecisionMaker(), log);
+            const string frameWithoutSide = "(time (now 0.02))(GS (t 0) (pm BeforeKickOff))(HJ (n hj1) (ax 0))";
+
+            for (var i = 0; i <= 10; i++)
+            {
+                runtime.StepOnce(frameWithoutSide);
+            }
+
+            log.ToString().ShouldContain("Warning: team side is still Unknown", Case.Sensitive);
+        }
+    }
+
+    public class RoboVizへエージェント状態を描画する
+    {
+        [Fact]
+        public void サイドが確定するまでは描かず確定後は毎サイクル状態を描いて自分のバッファを切り替える()
+        {
+            var drawer = new RecordingDrawer();
+            var runtime = new AgentRuntime(new AgentOptions { Unum = 10 }, new WaveDecisionMaker(), TextWriter.Null, drawer);
+
+            runtime.StepOnce("(time (now 0.02))(GS (t 0) (pm PlayOn))");
+            drawer.Calls.ShouldBeEmpty(); // サイド不明
+
+            runtime.StepOnce("(time (now 0.04))(GS (unum 10) (team right) (t 0) (pm PlayOn))(ACC (n torso) (a 0 0 9.81))");
+            runtime.StepOnce("(time (now 0.06))(GS (t 0) (pm PlayOn))(ACC (n torso) (a 0 0 9.81))");
+
+            // 右チームなので自チーム基準の beam 位置 (-2, 0) はフィールド絶対座標 (2, -0) に反転して描く。
+            drawer.Calls.ShouldBe(
+                [
+                    "agent Right 10 Wave Unknown",
+                    "circle r-10_status <2, -0>",
+                    "annotation r-10_status",
+                    "swap r-10_status",
+                    "circle r-10_status <2, -0>",
+                    "annotation r-10_status",
+                    "swap r-10_status",
+                ]);
+        }
+    }
+
+    private sealed class RecordingDrawer : IRoboVizDrawer
+    {
+        public List<string> Calls { get; } = [];
+
+        public void DrawPoint(string set, Vector3 position, float size, RgbColor color) => Calls.Add($"point {set}");
+
+        public void DrawLine(string set, Vector3 from, Vector3 to, float thickness, RgbColor color) => Calls.Add($"line {set}");
+
+        public void DrawCircle(string set, Vector2 center, float radius, float thickness, RgbColor color) =>
+            Calls.Add($"circle {set} {center.ToString("0", CultureInfo.InvariantCulture)}");
+
+        public void DrawAnnotation(string set, Vector3 position, string text, RgbColor color) => Calls.Add($"annotation {set}");
+
+        public void DrawAgentAnnotation(TeamSide side, int unum, string? text, RgbColor color) => Calls.Add($"agent {side} {unum} {text}");
+
+        public void SwapBuffers(string set) => Calls.Add($"swap {set}");
+
+        public void Dispose()
+        {
+        }
+    }
+}
