@@ -1,4 +1,4 @@
-# RCSS3D エージェント王道アーキテクチャ設計（言語非依存）
+# RCSS3D エージェント王道アーキテクチャ設計
 
 各チームで採用される王道の **Sense → Think → Act 型の 6 層アーキテクチャ**を言語非依存で整理した設計ドキュメントです。  
 本設計作成にあたり、[FCPCodebase](https://github.com/m-abr/FCPCodebase) (Python)、[utaustinvilla3d](https://github.com/LARG/utaustinvilla3d) (C++)、[magmaRelease](https://github.com/magmaOffenburg/magmaRelease) (Java)の 3 ベースコードに共通して見られる点を解析しました。
