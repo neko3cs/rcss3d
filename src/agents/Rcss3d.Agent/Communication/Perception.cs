@@ -70,6 +70,9 @@ public sealed class Perception
     /// <summary>生の <c>See</c> ノード（カメラ相対の極座標）。このサイクルに視覚情報が無ければ <c>null</c>。</summary>
     public SExpNode? Vision { get; init; }
 
+    /// <summary><see cref="Vision"/> を構造化した視覚情報（F-06）。視覚情報が無ければ <c>null</c>。</summary>
+    public VisionObservation? VisionObjects { get; init; }
+
     /// <summary>視覚情報を含むか。</summary>
     public bool HasVision => Vision is not null;
 }

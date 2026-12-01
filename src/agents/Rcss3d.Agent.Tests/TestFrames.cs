@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using Rcss3d.Agent.Communication;
 using Rcss3d.Agent.Model;
 
@@ -46,4 +47,43 @@ internal static class TestFrames
             new BodyModel(RobotType.Nao()));
         return world;
     }
+
+    /// <summary>首の関節角と胴体の加速度（サーバー表現 x = 右, y = 前, z = 上）を受信済みの身体モデル。</summary>
+    public static BodyModel BodyWithHead(double hj1, double hj2, double accX = 0, double accY = 0, double accZ = 9.81, int typeId = 0)
+    {
+        var body = new BodyModel(RobotType.Nao(typeId));
+        body.Update(Parse(string.Create(
+            CultureInfo.InvariantCulture,
+            $"(HJ (n hj1) (ax {hj1}))(HJ (n hj2) (ax {hj2}))(ACC (n torso) (a {accX} {accY} {accZ}))")));
+        return body;
+    }
+
+    /// <summary>真の胴体姿勢から、指定ランドマークのカメラ基準極座標観測を合成する（自己位置推定の逆問題）。</summary>
+    public static List<VisionLandmark> SynthesizeLandmarks(Pose3D truth, BodyModel body, TeamSide side, params string[] names)
+    {
+        Matrix4x4.Invert(body.CameraToTorso * body.TorsoToLevel, out var levelToCamera);
+        return
+        [
+            .. names.Select(name =>
+            {
+                var level = truth.FieldToLevel(FieldLandmarks.Position(name, side)!.Value);
+                return new VisionLandmark(name, PolarCoord.FromCartesian(Vector3.Transform(level, levelToCamera)));
+            }),
+        ];
+    }
+
+    /// <summary>ランドマーク観測（と任意のボール極座標）を <c>See</c> ノードの S 式に整形する。</summary>
+    public static string SeeFrame(IEnumerable<VisionLandmark> landmarks, PolarCoord? ball = null)
+    {
+        var parts = landmarks.Select(l => Pol(l.Name, l.Position)).ToList();
+        if (ball is { } b)
+        {
+            parts.Add(Pol("B", b));
+        }
+        return $"(See {string.Join(' ', parts)})";
+    }
+
+    /// <summary><c>(tag (pol d h v))</c> を往復可能な精度で整形する。</summary>
+    private static string Pol(string tag, PolarCoord p) =>
+        string.Create(CultureInfo.InvariantCulture, $"({tag} (pol {p.Distance:R} {p.HorizontalDeg:R} {p.VerticalDeg:R}))");
 }

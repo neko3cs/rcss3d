@@ -74,7 +74,75 @@ public sealed class SExpParser
             FootForces = feet,
             HeardMessages = heard,
             Vision = vision,
+            VisionObjects = vision is not null ? ParseVision(vision) : null,
         };
+    }
+
+    /// <summary>
+    /// <c>See</c> ノードを構造化する（FCP <c>World_Parser.py</c> 準拠）。非有限の極座標を含む観測と未知のタグは捨てる。
+    /// </summary>
+    internal static VisionObservation ParseVision(SExpNode see)
+    {
+        PolarCoord? ball = null;
+        var landmarks = new List<VisionLandmark>();
+        var lines = new List<VisionLine>();
+        var players = new List<VisionPlayer>();
+        foreach (var child in see.Children)
+        {
+            switch (child.Tag)
+            {
+                case "B":
+                    ball = ParsePolar(child.Find("pol")) ?? ball;
+                    break;
+                case { } tag when VisionObservation.FlagNames.Contains(tag) || VisionObservation.GoalPostNames.Contains(tag):
+                    if (ParsePolar(child.Find("pol")) is { } landmark)
+                    {
+                        landmarks.Add(new VisionLandmark(tag, landmark));
+                    }
+                    break;
+                case "L":
+                    var ends = child.Children.Where(c => c.Tag == "pol").ToList();
+                    if (ends.Count == 2 && ParsePolar(ends[0]) is { } start && ParsePolar(ends[1]) is { } end)
+                    {
+                        lines.Add(new VisionLine(start, end));
+                    }
+                    break;
+                case "P":
+                    players.Add(ParsePlayer(child));
+                    break;
+            }
+        }
+        return new VisionObservation { Ball = ball, Landmarks = landmarks, Lines = lines, Players = players };
+    }
+
+    /// <summary><c>(P (team T) (id n) (head (pol ...)) ...)</c> を解析する。非有限な部位は捨てる。</summary>
+    private static VisionPlayer ParsePlayer(SExpNode node)
+    {
+        var team = node.FindAtom("team");
+        int? id = SExpNode.TryParseFiniteNumber(node.FindAtom("id"), out var n) ? (int)n : null;
+        var parts = new Dictionary<string, PolarCoord>();
+        foreach (var child in node.Children)
+        {
+            if (child.Tag is { } tag and not ("team" or "id") && ParsePolar(child.Find("pol")) is { } polar)
+            {
+                parts[tag] = polar;
+            }
+        }
+        return new VisionPlayer(team, id, parts);
+    }
+
+    /// <summary><c>(pol d h v)</c> を解析する。欠落・非有限値なら <c>null</c>。</summary>
+    private static PolarCoord? ParsePolar(SExpNode? node)
+    {
+        if (node is null || node.Children.Count < 4)
+        {
+            return null;
+        }
+        return SExpNode.TryParseFiniteNumber(node.Children[1].Atom, out var d)
+            && SExpNode.TryParseFiniteNumber(node.Children[2].Atom, out var h)
+            && SExpNode.TryParseFiniteNumber(node.Children[3].Atom, out var v)
+                ? new PolarCoord(d, h, v)
+                : null;
     }
 
     /// <summary><c>GS</c> ノードを解析する。欠落・不正な項目は <c>null</c>。</summary>
