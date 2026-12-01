@@ -340,4 +340,247 @@ public static class WorldModelTests
             world.OtherPlayers.ShouldBeEmpty();
         }
     }
+
+    public class ボールの速度を推定し視覚の無いサイクルは位置を補間する
+    {
+        /// <summary>自己位置を原点・向き 0° にリセットし、正面を +x へ 1 m/s で転がるボールを 3 回観測させた世界モデル。</summary>
+        private static WorldModel RollingBall(BodyModel body)
+        {
+            var world = new WorldModel();
+            world.Update(Parse(Time(1.0) + "(GS (team left) (t 0) (pm PlayOn))"), body);
+            world.ResetPose(0.0, 0.0, 0.0, 0.4);
+            world.Update(Parse(Time(1.00) + "(See (B (pol 2.00 0 0)))"), body);
+            world.Update(Parse(Time(1.06) + "(See (B (pol 2.06 0 0)))"), body);
+            world.Update(Parse(Time(1.12) + "(See (B (pol 2.12 0 0)))"), body);
+            return world;
+        }
+
+        [Fact]
+        public void 静止したボールは速度0で観測した位置を推定位置とする()
+        {
+            var body = BodyWithHead(0, 0);
+            var world = new WorldModel();
+            world.Update(Parse(Time(1.0)), body);
+            world.ResetPose(0.0, 0.0, 0.0, 0.4);
+
+            world.Update(Parse(Time(1.0) + "(See (B (pol 2 0 0)))"), body);
+
+            world.Ball.Velocity.ShouldBe(Vector2.Zero);
+            world.Ball.IsMoving.ShouldBeFalse();
+            var estimated = world.Ball.EstimatedPosition.ShouldNotBeNull();
+            estimated.X.ShouldBe(2f, 1e-4f);
+            estimated.Y.ShouldBe(0f, 1e-4f);
+            world.BallPositionEstimate.ShouldBe(estimated);
+        }
+
+        [Fact]
+        public void 転がるボールの速度を推定し観測の間のサイクルは減衰モデルで位置を進める()
+        {
+            var body = BodyWithHead(0, 0);
+            var world = RollingBall(body);
+            world.Ball.Velocity.X.ShouldBe(1f, 0.1f);
+            world.Ball.IsMoving.ShouldBeTrue();
+
+            world.Update(Parse(Time(1.14)), body);
+
+            var estimated = world.Ball.EstimatedPosition.ShouldNotBeNull();
+            estimated.X.ShouldBeGreaterThan(2.12f);
+            estimated.X.ShouldBe(2.12f + (0.02f * world.Ball.Velocity.X), 0.002f);
+            estimated.Y.ShouldBe(0f, 1e-4f);
+            world.Ball.FieldPosition.ShouldNotBeNull().X.ShouldBe(2.12f, 1e-4f); // 最終観測の位置は変えない
+            world.Ball.PredictStopPosition().ShouldNotBeNull().X.ShouldBeGreaterThan(estimated.X);
+            world.Ball.PredictPosition(0.5).ShouldNotBeNull().X.ShouldBeGreaterThan(estimated.X);
+        }
+
+        [Fact]
+        public void プレイモードが変わるとボールが再配置されるため軌道を捨てる()
+        {
+            var body = BodyWithHead(0, 0);
+            var world = RollingBall(body);
+
+            world.Update(Parse(Time(1.14) + "(GS (t 1) (pm KickOff_Left))"), body);
+
+            world.Ball.Velocity.ShouldBe(Vector2.Zero);
+            world.Ball.EstimatedPosition.ShouldBeNull();
+        }
+
+        [Fact]
+        public void 失効したボールは速度と推定位置を持たない()
+        {
+            var body = BodyWithHead(0, 0);
+            var world = RollingBall(body);
+
+            world.Update(Parse(Time(1.12 + WorldModel.BallTimeoutSeconds + 0.02)), body);
+
+            world.Ball.IsKnown.ShouldBeFalse();
+            world.Ball.Velocity.ShouldBe(Vector2.Zero);
+            world.Ball.EstimatedPosition.ShouldBeNull();
+            world.BallPositionEstimate.ShouldBeNull();
+        }
+    }
+
+    /// <summary>チーム内通信のメッセージを <c>hear</c> 知覚の S 式に整形する。</summary>
+    private static string Hear(string team, string direction, TeamMessage message) =>
+        $"(hear {team} 0 {direction} {TeamComm.Encode(message)})";
+
+    /// <summary>自チーム名 Neko・背番号 2・左チームで試合中の世界モデル（自己位置は原点・向き 0° にリセット済み）。</summary>
+    private static WorldModel TeamWorld(BodyModel body, string? teamName = "Neko")
+    {
+        var world = new WorldModel(teamName: teamName);
+        world.Update(Parse(Time(1.0) + "(GS (unum 2) (team left) (t 0) (pm PlayOn))"), body);
+        world.ResetPose(0.0, 0.0, 0.0, 0.4);
+        return world;
+    }
+
+    public class 味方の発話で味方の位置と転倒状態を更新する
+    {
+        [Fact]
+        public void 自チームの他者の発話をデコードして味方の位置と転倒状態と受信時刻を記録する()
+        {
+            var body = BodyWithHead(0, 0);
+            var world = TeamWorld(body);
+
+            world.Update(Parse(Time(1.5) + Hear("Neko", "30", new TeamMessage(7, new Vector2(3f, 4f), true, null))), body);
+
+            var mate = world.Teammates.ShouldHaveSingleItem();
+            mate.Team.ShouldBe("Neko");
+            mate.Id.ShouldBe(7);
+            mate.IsTeammate.ShouldBeTrue();
+            mate.Position2D.X.ShouldBe(3f, 0.005f);
+            mate.Position2D.Y.ShouldBe(4f, 0.005f);
+            mate.IsFallen.ShouldBeTrue();
+            mate.LastHeardTime.ShouldBe(1.5);
+            mate.LastSeenTime.ShouldBe(1.5);
+        }
+
+        [Fact]
+        public void 相手チームの発話と自分の発話と自分の背番号を名乗る発話とデコードできない発話は無視する()
+        {
+            var body = BodyWithHead(0, 0);
+            var world = TeamWorld(body);
+            var withBall = new TeamMessage(7, new Vector2(3f, 4f), false, new Vector2(1f, 1f));
+
+            world.Update(Parse(Time(1.5)
+                + Hear("Opp", "30", withBall)
+                + Hear("Neko", "self", withBall)
+                + Hear("Neko", "30", withBall with { Unum = 2 })
+                + "(hear Neko 0 30 hello)"), body);
+
+            world.OtherPlayers.ShouldBeEmpty();
+            world.TeamBallPosition.ShouldBeNull();
+        }
+
+        [Fact]
+        public void 自チーム名が未設定なら発話を反映しない()
+        {
+            var body = BodyWithHead(0, 0);
+            var world = TeamWorld(body, teamName: null);
+
+            world.Update(Parse(Time(1.5) + Hear("Neko", "30", new TeamMessage(7, Vector2.Zero, false, Vector2.One))), body);
+
+            world.OtherPlayers.ShouldBeEmpty();
+            world.TeamBallPosition.ShouldBeNull();
+        }
+
+        [Fact]
+        public void 同じサイクルに視覚で見えた味方は視覚の位置を優先し見えなければ発話の位置で更新する()
+        {
+            var body = BodyWithHead(0, 0);
+            var world = TeamWorld(body);
+            var heard = new TeamMessage(7, new Vector2(5f, 5f), true, null);
+
+            world.Update(Parse(Time(1.5) + "(See (P (team Neko) (id 7) (head (pol 2 0 0))))" + Hear("Neko", "0", heard)), body);
+
+            var seen = world.Teammates.ShouldHaveSingleItem();
+            seen.Position2D.X.ShouldBe(2f, 1e-4f);
+            seen.Position2D.Y.ShouldBe(0f, 1e-4f);
+            seen.IsFallen.ShouldBeTrue();
+            seen.LastHeardTime.ShouldBe(1.5);
+
+            world.Update(Parse(Time(1.94) + Hear("Neko", "0", heard)), body);
+
+            var mate = world.Teammates.ShouldHaveSingleItem();
+            mate.Position2D.X.ShouldBe(5f, 0.005f);
+            mate.Position2D.Y.ShouldBe(5f, 0.005f);
+        }
+
+        [Fact]
+        public void 視覚で位置を更新しても発話で得た転倒状態と受信時刻を引き継ぐ()
+        {
+            var body = BodyWithHead(0, 0);
+            var world = TeamWorld(body);
+            world.Update(Parse(Time(1.5) + Hear("Neko", "0", new TeamMessage(7, new Vector2(2f, 0f), true, null))), body);
+
+            world.Update(Parse(Time(1.56) + "(See (P (team Neko) (id 7) (head (pol 2.5 0 0))))"), body);
+
+            var mate = world.Teammates.ShouldHaveSingleItem();
+            mate.Position2D.X.ShouldBe(2.5f, 1e-4f);
+            mate.IsFallen.ShouldBeTrue();
+            mate.LastHeardTime.ShouldBe(1.5);
+            mate.LastSeenTime.ShouldBe(1.56);
+        }
+
+        [Fact]
+        public void 発話が途絶えた味方は失効時間を超えると取り除く()
+        {
+            var body = BodyWithHead(0, 0);
+            var world = TeamWorld(body);
+            world.Update(Parse(Time(1.5) + Hear("Neko", "0", new TeamMessage(7, Vector2.Zero, false, null))), body);
+
+            world.Update(Parse(Time(1.5 + WorldModel.PlayerTimeoutSeconds + 0.02)), body);
+
+            world.Teammates.ShouldBeEmpty();
+        }
+    }
+
+    public class 自分のボール観測が古ければ味方から聞いたボール位置を使う
+    {
+        [Fact]
+        public void ボールを見ていなければ味方から聞いた新しいボール位置を推定に使い古くなれば使わない()
+        {
+            var body = BodyWithHead(0, 0);
+            var world = TeamWorld(body);
+
+            world.Update(Parse(Time(1.5) + Hear("Neko", "0", new TeamMessage(7, Vector2.Zero, false, new Vector2(6f, -2f)))), body);
+
+            world.TeamBallSender.ShouldBe(7);
+            world.TeamBallTime.ShouldBe(1.5);
+            world.IsBallFromTeam.ShouldBeTrue();
+            var estimate = world.BallPositionEstimate.ShouldNotBeNull();
+            estimate.X.ShouldBe(6f, 0.005f);
+            estimate.Y.ShouldBe(-2f, 0.005f);
+
+            world.Update(Parse(Time(1.5 + WorldModel.TeamBallFreshSeconds + 0.02)), body);
+
+            world.IsTeamBallFresh.ShouldBeFalse();
+            world.IsBallFromTeam.ShouldBeFalse();
+            world.BallPositionEstimate.ShouldBeNull();
+        }
+
+        [Fact]
+        public void 自分の視覚が新しければ味方から聞いた位置より自分の観測を優先する()
+        {
+            var body = BodyWithHead(0, 0);
+            var world = TeamWorld(body);
+
+            world.Update(Parse(Time(1.5) + "(See (B (pol 2 0 0)))" + Hear("Neko", "0", new TeamMessage(7, Vector2.Zero, false, new Vector2(6f, -2f)))), body);
+
+            world.IsBallFromTeam.ShouldBeFalse();
+            world.BallPositionEstimate.ShouldNotBeNull().X.ShouldBe(2f, 1e-4f);
+        }
+
+        [Fact]
+        public void 自分の視覚が古くなれば味方から聞いた新しい位置へ切り替える()
+        {
+            var body = BodyWithHead(0, 0);
+            var world = TeamWorld(body);
+            world.Update(Parse(Time(1.0) + "(See (B (pol 2 0 0)))"), body);
+
+            world.Update(Parse(Time(1.5) + Hear("Neko", "0", new TeamMessage(7, Vector2.Zero, false, new Vector2(6f, -2f)))), body);
+
+            world.IsBallFresh.ShouldBeFalse();
+            world.IsBallFromTeam.ShouldBeTrue();
+            world.BallPositionEstimate.ShouldNotBeNull().X.ShouldBe(6f, 0.005f);
+        }
+    }
 }

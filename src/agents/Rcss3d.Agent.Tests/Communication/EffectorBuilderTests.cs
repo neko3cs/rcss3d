@@ -71,6 +71,32 @@ public static class EffectorBuilderTests
             new EffectorBuilder().AddSay(message).Build().ShouldBe($"(say {message})(syn)");
     }
 
+    public class FatProxy用の高レベル指令を組み立てる
+    {
+        [Fact]
+        public void 移動指令は前後と左右と旋回をproxy_dashとして送り末尾にsynを付ける() =>
+            new EffectorBuilder().AddProxyDash(100, -20.5, 12.25).Build().ShouldBe("(proxy dash 100 -20.5 12.25)(syn)");
+
+        [Fact]
+        public void 移動指令は上限でクランプし非有限値を0にし負のゼロを出さない() =>
+            new EffectorBuilder().AddProxyDash(250, double.NaN, -999).AddProxyDash(-0.001, 0, 0).Build()
+                .ShouldBe("(proxy dash 100 0 -60)(proxy dash 0 0 0)(syn)");
+
+        [Fact]
+        public void キック指令は強さと胴体基準の方向と仰角をproxy_kickとして送る() =>
+            new EffectorBuilder().AddProxyKick(10, -30, 20).Build().ShouldBe("(proxy kick 10 -30 20)(syn)");
+
+        [Fact]
+        public void キック指令は強さと仰角をクランプし方向をマイナス180から180へ正規化する() =>
+            new EffectorBuilder().AddProxyKick(15, 270, 90).AddProxyKick(double.NaN, double.NaN, -5).Build()
+                .ShouldBe("(proxy kick 10 -90 70)(proxy kick 0 0 0)(syn)");
+
+        [Fact]
+        public void beamとsayをproxy指令と同じメッセージに並べられる() =>
+            new EffectorBuilder().AddBeam(-1, 2, 0).AddProxyDash(0, 0, 0).AddSay("T0").Build()
+                .ShouldBe("(beam -1 2 0)(proxy dash 0 0 0)(say T0)(syn)");
+    }
+
     public class 初期化ハンドシェイクのコマンドを生成する
     {
         [Fact]

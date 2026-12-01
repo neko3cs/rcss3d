@@ -49,6 +49,52 @@ public sealed class EffectorBuilder
         return this;
     }
 
+    /// <summary>
+    /// FatProxy（F-18、仕様 §1.9）の移動指令 <c>(proxy dash &lt;forward&gt; &lt;sideways&gt; &lt;turn&gt;)</c> を追加する。
+    /// 前後・左右は最大速度に対する百分率 [−100, 100]、旋回は胴体基準の目標方向（deg、[−<see cref="ProxyMaxTurnDeg"/>, <see cref="ProxyMaxTurnDeg"/>]）
+    /// へクランプし、非有限値は 0 に置き換える（FCP <c>Agent.fat_proxy_move</c>）。
+    /// </summary>
+    public EffectorBuilder AddProxyDash(double forward, double sideways, double turnDeg)
+    {
+        var f = ClampFinite(forward, -ProxyMaxDash, ProxyMaxDash);
+        var s = ClampFinite(sideways, -ProxyMaxDash, ProxyMaxDash);
+        var t = ClampFinite(turnDeg, -ProxyMaxTurnDeg, ProxyMaxTurnDeg);
+        _sb.Append(CultureInfo.InvariantCulture, $"(proxy dash {f:0.##} {s:0.##} {t:0.##})");
+        return this;
+    }
+
+    /// <summary>
+    /// FatProxy のキック指令 <c>(proxy kick &lt;power&gt; &lt;dir&gt; &lt;elev&gt;)</c> を追加する。強さは [0, 10]、方向は胴体基準の水平角（deg、
+    /// (−180, 180] に正規化）、仰角は [0, 70] deg にクランプし、非有限値は 0 に置き換える（FCP <c>Agent.fat_proxy_kick</c>）。
+    /// </summary>
+    public EffectorBuilder AddProxyKick(double power, double directionDeg, double elevationDeg)
+    {
+        var p = ClampFinite(power, 0.0, ProxyMaxKickPower);
+        var d = ClampFinite(Pose3D.NormalizeDeg(double.IsFinite(directionDeg) ? directionDeg : 0.0), -180.0, 180.0);
+        var e = ClampFinite(elevationDeg, 0.0, ProxyMaxKickElevationDeg);
+        _sb.Append(CultureInfo.InvariantCulture, $"(proxy kick {p:0.##} {d:0.##} {e:0.##})");
+        return this;
+    }
+
+    /// <summary>FatProxy の前後・左右指令の最大値（%）。</summary>
+    public const double ProxyMaxDash = 100.0;
+
+    /// <summary>FatProxy の旋回指令の最大値（deg）。</summary>
+    public const double ProxyMaxTurnDeg = 60.0;
+
+    /// <summary>FatProxy のキックの最大強さ。</summary>
+    public const double ProxyMaxKickPower = 10.0;
+
+    /// <summary>FatProxy のキックの最大仰角（deg）。</summary>
+    public const double ProxyMaxKickElevationDeg = 70.0;
+
+    /// <summary>
+    /// 非有限値を 0 にして [<paramref name="min"/>, <paramref name="max"/>] へクランプし、出力桁（小数 2 桁）に丸める。
+    /// <c>+ 0.0</c> で <c>-0</c> を 0 にし <c>"-0"</c> の出力を防ぐ。
+    /// </summary>
+    private static double ClampFinite(double value, double min, double max) =>
+        Math.Round(Math.Clamp(double.IsFinite(value) ? value : 0.0, min, max), 2) + 0.0;
+
     /// <summary>末尾に <c>(syn)</c> を付けたメッセージを返し、ビルダーを空に戻す。</summary>
     public string Build()
     {

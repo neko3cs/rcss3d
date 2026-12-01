@@ -29,6 +29,9 @@ public readonly record struct RgbColor(byte R, byte G, byte B)
 
     /// <summary>シアン。</summary>
     public static RgbColor Cyan => new(0x00, 0xFF, 0xFF);
+
+    /// <summary>マゼンタ（フォーメーション目標・味方から聞いたボールの描画に使う）。</summary>
+    public static RgbColor Magenta => new(0xFF, 0x00, 0xFF);
 }
 
 /// <summary>
