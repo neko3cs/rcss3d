@@ -22,4 +22,7 @@ public sealed class SkillExecutor
         }
         return _current!.Execute(world, body);
     }
+
+    /// <summary>Clears the active skill immediately, even if non-interruptible (used on <c>beam</c>).</summary>
+    public void Reset() => _current = null;
 }

@@ -67,6 +67,7 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
             if (enteredMode || fallenReset)
             {
                 _effectors.AddBeam(options.BeamX, options.BeamY, options.BeamRotation);
+                _executor.Reset();
                 _beamedPlayMode = _world.PlayMode;
                 _lastBeamCycle = Cycles;
                 log.WriteLine($"Beam to ({options.BeamX}, {options.BeamY}, {options.BeamRotation}) in {_world.PlayMode}.");
@@ -136,7 +137,7 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
         var color = fall.IsFallen ? RgbColor.Red : fall == FallState.Upright ? RgbColor.Green : RgbColor.Yellow;
 
         var annotation = $"{skillName} {fall}";
-        if (annotation != _lastAgentAnnotation)
+        if (annotation != _lastAgentAnnotation || Cycles % 50 == 0)
         {
             _drawer.DrawAgentAnnotation(side, unum, annotation, color);
             _lastAgentAnnotation = annotation;

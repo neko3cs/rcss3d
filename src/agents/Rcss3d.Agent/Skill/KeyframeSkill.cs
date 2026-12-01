@@ -39,6 +39,9 @@ public sealed class KeyframeSkill : ISkill
     /// <summary>Server control step (s); targets are evaluated this far ahead.</summary>
     public const double StepTime = 0.02;
 
+    /// <summary>Tolerance for floating-point server-time subtraction (e.g. 12.34 - 12.32 = 0.019999…).</summary>
+    private const double TimeEpsilon = 1e-6;
+
     /// <summary>
     /// Default tracking gain ((rad/s)/deg). FCP direct control uses ~0.87 (1 step); 0.70 delivers the
     /// momentum FCP get-up keyframes expect while staying damped.
@@ -86,7 +89,7 @@ public sealed class KeyframeSkill : ISkill
 
         var slot = _slots[_slotIndex];
         var elapsed = now - _slotStartTime;
-        if (!_finished && elapsed >= slot.Duration && _slotIndex + 1 < _slots.Count)
+        if (!_finished && elapsed + TimeEpsilon >= slot.Duration && _slotIndex + 1 < _slots.Count)
         {
             CommitSlot(slot);
             _slotIndex++;
@@ -96,8 +99,9 @@ public sealed class KeyframeSkill : ISkill
         }
 
         var progress = _finished ? 1.0 : Math.Clamp((elapsed + StepTime) / slot.Duration, 0.0, 1.0);
-        if (progress >= 1.0 && _slotIndex + 1 == _slots.Count)
+        if (elapsed + StepTime + TimeEpsilon >= slot.Duration && _slotIndex + 1 == _slots.Count)
         {
+            progress = 1.0;
             _finished = true;
         }
 
