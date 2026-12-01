@@ -42,6 +42,7 @@ public static class AgentOptionsTests
             o.DrawPort.ShouldBe(32769);
             o.Walk.ShouldBeNull();
             o.Soccer.ShouldBeFalse();
+            o.FatProxy.ShouldBeFalse();
         }
 
         [Fact]
@@ -60,6 +61,14 @@ public static class AgentOptionsTests
             o.Soccer.ShouldBeTrue();
             o.HeadTrack.ShouldBeFalse(); // 首振りの自動有効化は Program.cs が行う
             o.Walk.ShouldBeNull();
+        }
+
+        [Fact]
+        public void FatProxyモードの指定を読み取る()
+        {
+            var o = AgentOptions.Parse(["--fat-proxy"]);
+
+            o.FatProxy.ShouldBeTrue();
         }
     }
 

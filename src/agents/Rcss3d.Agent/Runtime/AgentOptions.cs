@@ -53,9 +53,15 @@ public sealed record AgentOptions
     /// </summary>
     public bool Soccer { get; init; }
 
+    /// <summary>
+    /// FatProxy（F-18、<c>--fat-proxy</c>）経由で動かすか。有効時は関節速度の代わりに意思決定の歩行・キックを
+    /// <c>(proxy dash ...)</c>・<c>(proxy kick ...)</c> として送る。
+    /// </summary>
+    public bool FatProxy { get; init; }
+
     /// <summary>使い方の表示文字列。</summary>
     public const string Usage =
-        "Usage: Rcss3d.Agent [--host <host>] [--port <port>] [--team <name>] [--unum <1-11>] [--type <0-4>] [--beam <x> <y> <rot>] [--no-draw] [--draw-host <host>] [--draw-port <port>] [--fall-test <front|back|left|right>] [--head-track] [--walk <forward> <sideways> <turn>] [--soccer]";
+        "Usage: Rcss3d.Agent [--host <host>] [--port <port>] [--team <name>] [--unum <1-11>] [--type <0-4>] [--beam <x> <y> <rot>] [--no-draw] [--draw-host <host>] [--draw-port <port>] [--fall-test <front|back|left|right>] [--head-track] [--walk <forward> <sideways> <turn>] [--soccer] [--fat-proxy]";
 
     /// <summary>コマンドライン引数を解析する。</summary>
     /// <exception cref="ArgumentException">未知のオプション、値の欠落、または範囲外・不正な値。</exception>
@@ -79,6 +85,7 @@ public sealed record AgentOptions
                 "--fall-test" => options with { FallTest = ValidateFallTest(Next()) },
                 "--head-track" => options with { HeadTrack = true },
                 "--soccer" => options with { Soccer = true },
+                "--fat-proxy" => options with { FatProxy = true },
                 "--walk" => options with
                 {
                     Walk = new WalkCommand(ParseUnit(Next(), "--walk forward"), ParseUnit(Next(), "--walk sideways"), ParseUnit(Next(), "--walk turn")),

@@ -36,7 +36,13 @@ if (options.Soccer)
 {
     // サッカーではボールを追い続ける必要があるため、--head-track 未指定でも首振りを有効にする。
     options = options with { HeadTrack = true };
-    decisionMaker = new SoccerDecisionMaker(robotType);
+    if (!args.Contains("--beam"))
+    {
+        // --beam 未指定ならフォーメーション（F-13）のキックオフ配置へ beam する。
+        var home = Formation.KickOffPosition(options.Unum);
+        options = options with { BeamX = home.X, BeamY = home.Y, BeamRotation = 0.0 };
+    }
+    decisionMaker = new SoccerDecisionMaker(robotType, unum: options.Unum);
 }
 else
 {

@@ -5,6 +5,7 @@ using Rcss3d.Agent.Decision;
 using Rcss3d.Agent.Drawing;
 using Rcss3d.Agent.Model;
 using Rcss3d.Agent.Runtime;
+using Rcss3d.Agent.Skill;
 
 namespace Rcss3d.Agent.Tests.Runtime;
 
@@ -149,6 +150,53 @@ public static class AgentRuntimeTests
                     "annotation r-10_status",
                     "swap r-10_status",
                 ]);
+        }
+    }
+
+    public class チーム通信とFatProxyのエフェクタを送信する
+    {
+        [Fact]
+        public void サッカーモードでは自分の時分割枠だけエンコード済みのsayを付与する()
+        {
+            var options = new AgentOptions { TeamName = "FC-neko3cs", Unum = 1, Soccer = true, Draw = false };
+            var runtime = new AgentRuntime(options, new WaveDecisionMaker(), TextWriter.Null);
+
+            // unum=1 の枠は cycles % 22 == 0。t=0.44s (cycle=22) は送信枠、t=0.46s (cycle=23) は非送信枠。
+            // まず BeforeKickOff で beam し自己位置を確定させる。
+            var beamOut = runtime.StepOnce("(time (now 0.44))(GS (unum 1) (team left) (t 0) (pm BeforeKickOff))");
+            var nonSlotOut = runtime.StepOnce("(time (now 0.46))(GS (t 0) (pm PlayOn))");
+
+            beamOut.ShouldContain("(say T", Case.Sensitive);
+            nonSlotOut.ShouldNotContain("(say ", Case.Sensitive);
+        }
+
+        [Fact]
+        public void FatProxyモードでは関節速度の代わりにproxyのdashまたはkick指令を送る()
+        {
+            var options = new AgentOptions { TeamName = "FC-neko3cs", Unum = 2, Soccer = true, FatProxy = true, Draw = false };
+            var walk = new WalkSkill(RobotType.Nao()) { TargetCommand = new WalkCommand(0.5, -0.25, 0.5) };
+            var decision = new StubProxyDecisionMaker(walk);
+            var runtime = new AgentRuntime(options, decision, TextWriter.Null);
+
+            var dashOut = runtime.StepOnce("(time (now 1.00))(GS (unum 2) (team left) (t 0) (pm BeforeKickOff))");
+            dashOut.ShouldContain("(proxy dash 50 -25 30)", Case.Sensitive);
+            dashOut.ShouldNotContain("(he1 ", Case.Sensitive);
+            dashOut.ShouldEndWith("(syn)", Case.Sensitive);
+
+            decision.KickDirectionDeg = 15.0; // 自己位置 yaw=0 なので相対 15°
+            var kickOut = runtime.StepOnce("(time (now 1.02))(GS (t 0) (pm PlayOn))");
+            kickOut.ShouldContain("(proxy kick 10 15 20)", Case.Sensitive);
+            kickOut.ShouldNotContain("(proxy dash", Case.Sensitive);
+        }
+
+        /// <summary>FatProxy テスト用に歩行スキルとキック意図を返すスタブ意思決定器。</summary>
+        private sealed class StubProxyDecisionMaker(ISkill skill) : IDecisionMaker, IKickIntent
+        {
+            /// <inheritdoc />
+            public double? KickDirectionDeg { get; set; }
+
+            /// <inheritdoc />
+            public ISkill SelectSkill(WorldModel world, BodyModel body) => skill;
         }
     }
 
