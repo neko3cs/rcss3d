@@ -81,4 +81,14 @@ public sealed class SExpParserTests
         Assert.IsNull(p.Accel);
         Assert.IsEmpty(p.JointAngles);
     }
+
+    [TestMethod]
+    public void Parse_DropsHearWithInvalidDirection()
+    {
+        var p = new SExpParser().Parse("(hear FC-neko3cs 12.30 bogus hi)(hear FC-neko3cs 12.32 self ok)");
+
+        Assert.HasCount(1, p.HeardMessages);
+        Assert.IsNull(p.HeardMessages[0].Direction);
+        Assert.AreEqual("ok", p.HeardMessages[0].Message);
+    }
 }

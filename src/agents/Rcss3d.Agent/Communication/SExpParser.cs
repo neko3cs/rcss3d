@@ -111,12 +111,24 @@ public sealed class SExpParser
     private static HeardMessage? ParseHear(SExpNode node)
     {
         var c = node.Children;
-        if (c.Count < 5 || c[1].Atom is not { } team || c[4].Atom is not { } msg
+        if (c.Count < 5 || c[1].Atom is not { } team || c[3].Atom is not { } dirAtom || c[4].Atom is not { } msg
             || !SExpNode.TryParseFiniteNumber(c[2].Atom, out var time))
         {
             return null;
         }
-        double? direction = SExpNode.TryParseFiniteNumber(c[3].Atom, out var d) ? d : null;
+        double? direction;
+        if (dirAtom == "self")
+        {
+            direction = null;
+        }
+        else if (SExpNode.TryParseFiniteNumber(dirAtom, out var d))
+        {
+            direction = d;
+        }
+        else
+        {
+            return null;
+        }
         return new HeardMessage(team, time, direction, msg);
     }
 }

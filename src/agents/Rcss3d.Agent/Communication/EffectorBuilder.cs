@@ -29,6 +29,10 @@ public sealed class EffectorBuilder
 
     public EffectorBuilder AddSay(string message)
     {
+        if (message.Length is 0 or > 20 || !message.All(c => c is >= '!' and <= '~' and not '(' and not ')'))
+        {
+            throw new ArgumentException("say message must be 1-20 printable ASCII characters without spaces or parentheses.", nameof(message));
+        }
         _sb.Append("(say ").Append(message).Append(')');
         return this;
     }

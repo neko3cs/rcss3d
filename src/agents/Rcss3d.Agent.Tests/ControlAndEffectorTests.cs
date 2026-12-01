@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
 using Rcss3d.Agent.Communication;
 using Rcss3d.Agent.Control;
 using Rcss3d.Agent.Decision;
@@ -32,16 +35,28 @@ public sealed class ControlAndEffectorTests
         var type = RobotType.Nao();
         // raj2 server range is [-95, 1], so the internal range is [-1, 95].
         var velocities = new JointController(kp: 0.01).ComputeVelocities(
-            type, new Dictionary<string, double>(), new JointTargets { ["raj2"] = 200.0 });
+            type, new Dictionary<string, double> { ["raj2"] = 0.0 }, new JointTargets { ["raj2"] = 200.0 });
 
         Assert.AreEqual(0.95, velocities.Single(v => v.Joint.Perceptor == "raj2").Velocity, 1e-9);
     }
 
     [TestMethod]
-    public void RobotType_Type4HasToeJoints()
+    public void JointController_CommandsZeroForUnperceivedJoints()
+    {
+        var type = RobotType.Nao();
+        var velocities = new JointController().ComputeVelocities(
+            type, new Dictionary<string, double>(), new JointTargets { ["hj1"] = 45.0 });
+
+        Assert.AreEqual(0.0, velocities.Single(v => v.Joint.Perceptor == "hj1").Velocity, 1e-9);
+    }
+
+    [TestMethod]
+    public void RobotType_Type4HasToeJointsAndRejectsOutOfRange()
     {
         Assert.AreEqual(22, RobotType.Nao(0).JointCount);
         Assert.AreEqual(24, RobotType.Nao(4).JointCount);
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => RobotType.Nao(5));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => RobotType.Nao(-1));
     }
 
     [TestMethod]
@@ -133,6 +148,119 @@ public sealed class ControlAndEffectorTests
         }, o);
         Assert.ThrowsExactly<ArgumentException>(() => AgentOptions.Parse(["--unum", "12"]));
         Assert.ThrowsExactly<ArgumentException>(() => AgentOptions.Parse(["--team", "a b"]));
+        Assert.ThrowsExactly<ArgumentException>(() => AgentOptions.Parse(["--beam", "1", "0", "0"]));
+        Assert.ThrowsExactly<ArgumentException>(() => AgentOptions.Parse(["--beam", "nan", "0", "0"]));
+    }
+
+    [TestMethod]
+    public void EffectorBuilder_ValidatesSayMessage()
+    {
+        Assert.AreEqual("(say hello)(syn)", new EffectorBuilder().AddSay("hello").Build());
+        Assert.ThrowsExactly<ArgumentException>(() => new EffectorBuilder().AddSay(""));
+        Assert.ThrowsExactly<ArgumentException>(() => new EffectorBuilder().AddSay(")(beam 0 0 0"));
+        Assert.ThrowsExactly<ArgumentException>(() => new EffectorBuilder().AddSay(new string('a', 21)));
+    }
+
+    [TestMethod]
+    public void BodyModel_DetectsFallStateFromAccelZ()
+    {
+        var body = new BodyModel(RobotType.Nao());
+        var parser = new SExpParser();
+
+        body.Update(parser.Parse("(ACC (n torso) (a 0 0 9.81))"));
+        Assert.AreEqual(FallState.Upright, body.FallState);
+
+        body.Update(parser.Parse("(ACC (n torso) (a 9.81 0 0.5))"));
+        Assert.AreEqual(FallState.Fallen, body.FallState);
+    }
+
+    [TestMethod]
+    public void SkillExecutor_HoldsNonInterruptibleSkillAndResetsOnSwitch()
+    {
+        var executor = new SkillExecutor();
+        var world = new WorldModel();
+        var body = new BodyModel(RobotType.Nao());
+        var locked = new StubSkill("Locked", interruptible: false);
+        var next = new StubSkill("Next", interruptible: true);
+
+        executor.Execute(locked, world, body);
+        Assert.AreEqual(1, locked.ResetCount);
+
+        executor.Execute(next, world, body);
+        Assert.AreSame(locked, executor.Current);
+        Assert.AreEqual(0, next.ResetCount);
+
+        locked.Finished = true;
+        executor.Execute(next, world, body);
+        Assert.AreSame(next, executor.Current);
+        Assert.AreEqual(1, next.ResetCount);
+    }
+
+    [TestMethod]
+    public void AgentRuntime_RebeamsOnPlayModeChangeAndWhenFallen()
+    {
+        var runtime = new AgentRuntime(new AgentOptions(), new WaveDecisionMaker(), TextWriter.Null);
+        const string beforeKickOffUpright = "(time (now 0.02))(GS (t 0) (pm BeforeKickOff))(ACC (n torso) (a 0 0 9.81))";
+        const string beforeKickOffFallen = "(time (now 0.02))(GS (t 0) (pm BeforeKickOff))(ACC (n torso) (a 9.8 0 0.5))";
+        const string goalLeft = "(time (now 0.02))(GS (t 10) (pm Goal_Left))(ACC (n torso) (a 0 0 9.81))";
+
+        StringAssert.StartsWith(runtime.StepOnce(beforeKickOffUpright), "(beam ");
+        Assert.DoesNotContain("beam", runtime.StepOnce(beforeKickOffFallen)); // within cooldown
+
+        for (var i = 0; i < 48; i++)
+        {
+            Assert.DoesNotContain("beam", runtime.StepOnce(beforeKickOffFallen));
+        }
+        StringAssert.StartsWith(runtime.StepOnce(beforeKickOffFallen), "(beam "); // cycle 50 cooldown elapsed
+
+        StringAssert.StartsWith(runtime.StepOnce(goalLeft), "(beam "); // play mode changed
+    }
+
+    [TestMethod]
+    public async Task ServerClient_RoundTripsFramesAndRejectsOversizedHeader()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+        await using var client = new ServerClient();
+        var acceptTask = listener.AcceptTcpClientAsync();
+        await client.ConnectAsync("127.0.0.1", port, CancellationToken.None);
+        using var server = await acceptTask;
+        await using var serverStream = server.GetStream();
+
+        await client.SendFrameAsync("(syn)", CancellationToken.None);
+        var header = new byte[4];
+        await serverStream.ReadExactlyAsync(header);
+        Assert.AreEqual(5, BinaryPrimitives.ReadInt32BigEndian(header));
+        var payload = new byte[5];
+        await serverStream.ReadExactlyAsync(payload);
+        Assert.AreEqual("(syn)", System.Text.Encoding.ASCII.GetString(payload));
+
+        var oversized = new byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(oversized, ServerClient.MaxFrameBytes + 1);
+        await serverStream.WriteAsync(oversized);
+
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => client.ReceiveFrameAsync(CancellationToken.None));
+    }
+
+    private sealed class StubSkill(string name, bool interruptible) : ISkill
+    {
+        public string Name => name;
+
+        public bool Interruptible => interruptible;
+
+        public bool Finished { get; set; }
+
+        public int ResetCount { get; private set; }
+
+        public bool IsReady(WorldModel world, BodyModel body) => true;
+
+        public JointTargets Execute(WorldModel world, BodyModel body) => [];
+
+        public bool IsFinished() => Finished;
+
+        public void Reset() => ResetCount++;
     }
 
     private static WorldModel TestWorld(double serverTime)

@@ -12,6 +12,7 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
 {
     private const int StatusIntervalCycles = 250; // 5 s at 50 Hz
     private const int UnassignedSideWarnCycle = 10;
+    private const int FallRebeamCooldownCycles = 50; // 1 s at 50 Hz
 
     private readonly SExpParser _parser = new();
     private readonly EffectorBuilder _effectors = new();
@@ -21,6 +22,7 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
     private readonly WorldModel _world = new();
 
     private string? _beamedPlayMode;
+    private long _lastBeamCycle = -FallRebeamCooldownCycles;
 
     public long Cycles { get; private set; }
 
@@ -50,14 +52,20 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
         _body.Update(perception);
         _world.Update(perception, _body);
 
-        // Beam once per entry into a beamable play mode (BeforeKickOff / Goal_*).
-        if (_world.IsBeamable && _beamedPlayMode != _world.PlayMode)
+        // Beam on entry into a beamable play mode (BeforeKickOff / Goal_*), and re-beam if fallen (spec §1.5).
+        if (_world.IsBeamable)
         {
-            _effectors.AddBeam(options.BeamX, options.BeamY, options.BeamRotation);
-            _beamedPlayMode = _world.PlayMode;
-            log.WriteLine($"Beam to ({options.BeamX}, {options.BeamY}, {options.BeamRotation}) in {_world.PlayMode}.");
+            var enteredMode = _beamedPlayMode != _world.PlayMode;
+            var fallenReset = _body.FallState == FallState.Fallen && Cycles - _lastBeamCycle >= FallRebeamCooldownCycles;
+            if (enteredMode || fallenReset)
+            {
+                _effectors.AddBeam(options.BeamX, options.BeamY, options.BeamRotation);
+                _beamedPlayMode = _world.PlayMode;
+                _lastBeamCycle = Cycles;
+                log.WriteLine($"Beam to ({options.BeamX}, {options.BeamY}, {options.BeamRotation}) in {_world.PlayMode}.");
+            }
         }
-        else if (!_world.IsBeamable)
+        else
         {
             _beamedPlayMode = null;
         }

@@ -36,7 +36,7 @@ catch (OperationCanceledException) when (cts.IsCancellationRequested)
     log.WriteLine($"Stopped after {runtime.Cycles} cycles.");
     return 0;
 }
-catch (Exception ex) when (ex is SocketException or EndOfStreamException or IOException)
+catch (Exception ex) when (ex is SocketException or EndOfStreamException or IOException or InvalidDataException)
 {
     Console.Error.WriteLine($"Connection error after {runtime.Cycles} cycles: {ex.Message}");
     return 1;
