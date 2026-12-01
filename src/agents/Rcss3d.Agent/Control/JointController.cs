@@ -11,7 +11,7 @@ namespace Rcss3d.Agent.Control;
 /// </summary>
 public sealed class JointController(double kp = 0.12, double maxVelocity = 6.0)
 {
-    /// <summary>Gain in (rad/s) per degree of error. Default matches <c>wave_agent.py</c>.</summary>
+    /// <summary>Gain in (rad/s) per degree of error.</summary>
     public double Kp { get; } = kp;
 
     public double MaxVelocity { get; } = Math.Min(maxVelocity, RobotType.ServerMaxJointSpeedRadPerSec);

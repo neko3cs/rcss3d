@@ -62,6 +62,10 @@ public sealed class SExpNode
         }
         return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
     }
+
+    /// <summary>Parses a finite number, rejecting <c>nan</c> and <c>inf</c>.</summary>
+    public static bool TryParseFiniteNumber(string? text, out double value) =>
+        TryParseNumber(text, out value) && double.IsFinite(value);
 }
 
 /// <summary>Reads a server frame, which is a concatenation of top-level S-expressions.</summary>

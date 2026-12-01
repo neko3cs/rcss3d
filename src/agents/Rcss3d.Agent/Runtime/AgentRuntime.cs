@@ -11,6 +11,7 @@ namespace Rcss3d.Agent.Runtime;
 public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMaker, TextWriter log)
 {
     private const int StatusIntervalCycles = 250; // 5 s at 50 Hz
+    private const int UnassignedSideWarnCycle = 10;
 
     private readonly SExpParser _parser = new();
     private readonly EffectorBuilder _effectors = new();
@@ -72,6 +73,10 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
         {
             log.WriteLine(FormattableString.Invariant(
                 $"First perception received ({perception.JointAngles.Count} joints, t={_world.ServerTime:F2}s, pm={_world.PlayMode})."));
+        }
+        else if (Cycles == UnassignedSideWarnCycle && _world.Side == TeamSide.Unknown)
+        {
+            log.WriteLine("Warning: team side is still Unknown (server may have rejected init due to team/robot-type limits).");
         }
         else if (Cycles % StatusIntervalCycles == 0)
         {
