@@ -48,9 +48,14 @@ public sealed record AgentOptions
     /// <summary>直立中に IK 歩行（F-11、<c>--walk</c>）する指令（各成分 [-1, 1] の速度比）。<c>null</c> なら従来どおり手を振る。</summary>
     public WalkCommand? Walk { get; init; }
 
+    /// <summary>
+    /// 1 対 1 サッカー（F-12/F-16、<c>--soccer</c>）の意思決定器を使うか。有効時はボール追従の首振りも自動で有効になる。
+    /// </summary>
+    public bool Soccer { get; init; }
+
     /// <summary>使い方の表示文字列。</summary>
     public const string Usage =
-        "Usage: Rcss3d.Agent [--host <host>] [--port <port>] [--team <name>] [--unum <1-11>] [--type <0-4>] [--beam <x> <y> <rot>] [--no-draw] [--draw-host <host>] [--draw-port <port>] [--fall-test <front|back|left|right>] [--head-track] [--walk <forward> <sideways> <turn>]";
+        "Usage: Rcss3d.Agent [--host <host>] [--port <port>] [--team <name>] [--unum <1-11>] [--type <0-4>] [--beam <x> <y> <rot>] [--no-draw] [--draw-host <host>] [--draw-port <port>] [--fall-test <front|back|left|right>] [--head-track] [--walk <forward> <sideways> <turn>] [--soccer]";
 
     /// <summary>コマンドライン引数を解析する。</summary>
     /// <exception cref="ArgumentException">未知のオプション、値の欠落、または範囲外・不正な値。</exception>
@@ -73,6 +78,7 @@ public sealed record AgentOptions
                 "--draw-port" => options with { DrawPort = ParseInt(Next(), 1, 65535, "--draw-port") },
                 "--fall-test" => options with { FallTest = ValidateFallTest(Next()) },
                 "--head-track" => options with { HeadTrack = true },
+                "--soccer" => options with { Soccer = true },
                 "--walk" => options with
                 {
                     Walk = new WalkCommand(ParseUnit(Next(), "--walk forward"), ParseUnit(Next(), "--walk sideways"), ParseUnit(Next(), "--walk turn")),
