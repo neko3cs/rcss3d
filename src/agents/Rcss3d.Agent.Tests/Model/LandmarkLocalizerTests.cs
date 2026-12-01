@@ -156,4 +156,33 @@ public static class LandmarkLocalizerTests
             new LandmarkLocalizer().Predict(Pose3D.Unknown, body, 0.02).ShouldBe(Pose3D.Unknown);
         }
     }
+
+    public class 重複や縮退した観測を安全に扱う
+    {
+        [Fact]
+        public void 同一フレーム内で重複したランドマーク名は最初の観測だけを使って推定する()
+        {
+            var body = BodyWithHead(0, -15);
+            var truth = new Pose3D(new Vector3(-5f, 1f, 0.4f), 15.0, true, 1.0);
+            var observations = SynthesizeLandmarks(truth, body, TeamSide.Left, "G1L", "G2L", "F1L");
+            observations.Add(new VisionLandmark("G1L", new PolarCoord(3.0, -80.0, 5.0))); // 誤った重複観測
+
+            var pose = new LandmarkLocalizer().EstimatePose(observations, body, TeamSide.Left, Pose3D.Unknown);
+
+            ShouldMatch(pose, truth);
+        }
+
+        [Fact]
+        public void 観測点がすべて同じ位置に縮退して向きが定まらなければ前回の姿勢を返す()
+        {
+            var body = BodyWithHead(0, 0);
+            var same = new PolarCoord(5.0, 10.0, -5.0);
+            var previous = new Pose3D(new Vector3(1f, 2f, 0.4f), 45.0, true, 0.7);
+
+            var pose = new LandmarkLocalizer().EstimatePose(
+                [new VisionLandmark("F1L", same), new VisionLandmark("G1L", same)], body, TeamSide.Left, previous);
+
+            pose.ShouldBe(previous);
+        }
+    }
 }

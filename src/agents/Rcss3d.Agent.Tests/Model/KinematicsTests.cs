@@ -154,4 +154,27 @@ public static class KinematicsTests
         actual.Y.ShouldBe(expected.Y, tolerance);
         actual.Z.ShouldBe(expected.Z, tolerance);
     }
+
+    public class 特異な足首目標でも数値的に破綻しない
+    {
+        [Theory]
+        [InlineData(-0.01f, 0.055f, -0.115f)] // 左股関節そのもの（距離 0）
+        [InlineData(-0.005f, 0.055f, -0.125f)] // 大腿と下腿の長さの差より近い
+        public void 股関節に近すぎる目標はNaNを出さず到達不能と報告する(float x, float y, float z)
+        {
+            var result = Kinematics.SolveLegIK(RobotType.Nao(), LegSide.Left, new Vector3(x, y, z));
+
+            result.IsReachable.ShouldBeFalse();
+            result.Angles.Values.ShouldAllBe(a => double.IsFinite(a));
+        }
+
+        [Fact]
+        public void 股関節と同じ高さの真正面の目標でもNaNを出さず有限の関節角を返す()
+        {
+            var result = Kinematics.SolveLegIK(RobotType.Nao(), LegSide.Left, new Vector3(0.19f, 0.055f, -0.115f));
+
+            result.IsReachable.ShouldBeTrue();
+            result.Angles.Values.ShouldAllBe(a => double.IsFinite(a));
+        }
+    }
 }

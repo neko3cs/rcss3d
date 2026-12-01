@@ -204,4 +204,20 @@ public static class WorldModelTests
             world.SelfPose.Position.ShouldBe(new Vector3(-2f, 0f, 0.4f));
         }
     }
+
+    public class サーバー時刻の巻き戻りに耐える
+    {
+        [Fact]
+        public void 最終観測より前の時刻が届いてもボールの信頼度は1を超えない()
+        {
+            var world = new WorldModel();
+            var body = BodyWithHead(0, 0);
+            world.Update(Parse(Time(1.0) + "(See (B (pol 2 0 0)))"), body);
+
+            world.Update(Parse(Time(0.9)), body);
+
+            world.Ball.IsKnown.ShouldBeTrue();
+            world.Ball.Confidence.ShouldBe(1.0);
+        }
+    }
 }

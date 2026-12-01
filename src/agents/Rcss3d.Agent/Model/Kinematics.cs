@@ -131,14 +131,15 @@ public static class Kinematics
         // 余弦定理で膝角と足首ピッチを求める。
         var upper = links.UpperLegLength;
         var lower = links.LowerLegLength;
-        var dist = Math.Sqrt((px * px) + (py * py) + (pz * pz));
+        var rawDist = Math.Sqrt((px * px) + (py * py) + (pz * pz));
+        var dist = Math.Max(rawDist, 1e-6); // 股関節と一致する目標での 0/0（NaN）を防ぐ
         var kneeExtra = Math.Atan(links.UpperLegDepth / links.UpperLegHeight);
         var knee = SafeAcos(((upper * upper) + (lower * lower) - (dist * dist)) / (2 * upper * lower)) + kneeExtra;
         var footAngle = SafeAcos(((lower * lower) + (dist * dist) - (upper * upper)) / (2 * lower * dist));
-        var reachable = dist <= upper + lower;
+        var reachable = rawDist <= upper + lower && rawDist >= Math.Abs(upper - lower);
 
         var kneeAngle = Math.PI - knee;
-        var footPitch = footAngle - Math.Atan(px / Math.Sqrt((py * py) + (pz * pz)));
+        var footPitch = footAngle - Math.Atan2(px, Math.Sqrt((py * py) + (pz * pz)));
         var footRoll = Math.Atan(py / Math.Min(-0.05, pz)) * -sign; // z が -0.05 m より上では不安定になるため制限
 
         // 45° 傾斜したヨーピッチ軸を考慮して股関節 3 軸へ分解する。

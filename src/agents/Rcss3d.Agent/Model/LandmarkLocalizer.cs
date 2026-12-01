@@ -31,9 +31,11 @@ public sealed class LandmarkLocalizer : ILocalizer
         var cameraToLevel = body.CameraToTorso * body.TorsoToLevel;
         var local = new List<Vector3>();
         var field = new List<Vector3>();
+        var seen = new HashSet<string>();
         foreach (var landmark in landmarks)
         {
-            if (FieldLandmarks.Position(landmark.Name, side) is { } known && landmark.Position.Distance > 0)
+            // 同一フレーム内で同じ名前が重複したら最初の観測だけを使う（同一点の重複は剛体位置合わせを退化させる）。
+            if (FieldLandmarks.Position(landmark.Name, side) is { } known && landmark.Position.Distance > 0 && seen.Add(landmark.Name))
             {
                 local.Add(Vector3.Transform(landmark.Position.ToCartesian(), cameraToLevel));
                 field.Add(known);
@@ -42,7 +44,7 @@ public sealed class LandmarkLocalizer : ILocalizer
 
         if (local.Count >= 2)
         {
-            return Register(local, field);
+            return Register(local, field, previous);
         }
         if (local.Count == 1 && previous.HasEstimate)
         {
@@ -74,9 +76,9 @@ public sealed class LandmarkLocalizer : ILocalizer
 
     /// <summary>
     /// 水平化座標系の観測点 <paramref name="local"/> をフィールド座標 <paramref name="field"/> に重ねる 2 次元剛体変換を
-    /// 最小二乗で求める（2 次元 Procrustes / Kabsch）。
+    /// 最小二乗で求める（2 次元 Procrustes / Kabsch）。点が一致・縮退して向きが定まらなければ <paramref name="previous"/> を返す。
     /// </summary>
-    private static Pose3D Register(List<Vector3> local, List<Vector3> field)
+    private static Pose3D Register(List<Vector3> local, List<Vector3> field, Pose3D previous)
     {
         var n = local.Count;
         double lx = 0, ly = 0, fx = 0, fy = 0, dz = 0;
@@ -103,6 +105,10 @@ public sealed class LandmarkLocalizer : ILocalizer
             var by = field[i].Y - fy;
             dot += (ax * bx) + (ay * by);
             cross += (ax * by) - (ay * bx);
+        }
+        if ((dot * dot) + (cross * cross) < 1e-12)
+        {
+            return previous;
         }
         var yaw = Math.Atan2(cross, dot);
         var (s, c) = Math.SinCos(yaw);
