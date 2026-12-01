@@ -61,4 +61,24 @@ public sealed class SExpParserTests
         Assert.AreEqual(1.0, p.ServerTime);
         Assert.IsEmpty(p.JointAngles);
     }
+
+    [TestMethod]
+    public void Parse_DropsNonFiniteValuesAcrossPerceptors()
+    {
+        const string frame =
+            "(time (now nan))(GS (t Infinity) (pm PlayOn) (unum nan))"
+            + "(GYR (n torso) (rt 0 Infinity 0))(ACC (n torso) (a nan 0 9.81))"
+            + "(HJ (n hj1) (ax Infinity))(HJ (n hj2) (ax -Infinity))";
+
+        var p = new SExpParser().Parse(frame);
+
+        Assert.IsNull(p.ServerTime);
+        Assert.IsNotNull(p.GameState);
+        Assert.IsNull(p.GameState.GameTime);
+        Assert.IsNull(p.GameState.Unum);
+        Assert.AreEqual("PlayOn", p.GameState.PlayMode);
+        Assert.IsNull(p.Gyro);
+        Assert.IsNull(p.Accel);
+        Assert.IsEmpty(p.JointAngles);
+    }
 }

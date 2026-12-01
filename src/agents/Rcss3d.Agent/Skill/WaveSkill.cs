@@ -3,9 +3,8 @@ using Rcss3d.Agent.Model;
 namespace Rcss3d.Agent.Skill;
 
 /// <summary>
-/// Port of <c>src/agents/wave_agent.py</c>: legs held at 0°, arms raised and waving, head turning.
-/// Angles are in internal convention, so <c>laj3</c>/<c>laj4</c>/<c>raj2</c> have the opposite sign
-/// of the Python script while producing the same physical motion.
+/// Demo skill: legs held at 0°, arms raised and waving, head turning.
+/// Angles are in internal (symmetry-corrected) convention.
 /// </summary>
 public sealed class WaveSkill : ISkill
 {

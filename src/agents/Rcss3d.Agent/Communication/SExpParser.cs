@@ -21,7 +21,7 @@ public sealed class SExpParser
             switch (node.Tag)
             {
                 case "time":
-                    if (SExpNode.TryParseNumber(node.FindAtom("now"), out var now))
+                    if (SExpNode.TryParseFiniteNumber(node.FindAtom("now"), out var now))
                     {
                         serverTime = now;
                     }
@@ -31,7 +31,7 @@ public sealed class SExpParser
                     break;
                 case "HJ":
                     var name = node.FindAtom("n");
-                    if (name is not null && SExpNode.TryParseNumber(node.FindAtom("ax"), out var angle) && !double.IsNaN(angle))
+                    if (name is not null && SExpNode.TryParseFiniteNumber(node.FindAtom("ax"), out var angle))
                     {
                         joints[name] = JointSymmetry.Apply(name, angle);
                     }
@@ -78,10 +78,10 @@ public sealed class SExpParser
 
     private static GameStateInfo ParseGameState(SExpNode node)
     {
-        double? gameTime = SExpNode.TryParseNumber(node.FindAtom("t"), out var t) ? t : null;
-        int? unum = SExpNode.TryParseNumber(node.FindAtom("unum"), out var u) ? (int)u : null;
-        int? sl = SExpNode.TryParseNumber(node.FindAtom("sl"), out var l) ? (int)l : null;
-        int? sr = SExpNode.TryParseNumber(node.FindAtom("sr"), out var r) ? (int)r : null;
+        double? gameTime = SExpNode.TryParseFiniteNumber(node.FindAtom("t"), out var t) ? t : null;
+        int? unum = SExpNode.TryParseFiniteNumber(node.FindAtom("unum"), out var u) ? (int)u : null;
+        int? sl = SExpNode.TryParseFiniteNumber(node.FindAtom("sl"), out var l) ? (int)l : null;
+        int? sr = SExpNode.TryParseFiniteNumber(node.FindAtom("sr"), out var r) ? (int)r : null;
         TeamSide? side = node.FindAtom("team") switch
         {
             "left" => TeamSide.Left,
@@ -98,9 +98,9 @@ public sealed class SExpParser
         {
             return null;
         }
-        if (SExpNode.TryParseNumber(node.Children[1].Atom, out var x)
-            && SExpNode.TryParseNumber(node.Children[2].Atom, out var y)
-            && SExpNode.TryParseNumber(node.Children[3].Atom, out var z))
+        if (SExpNode.TryParseFiniteNumber(node.Children[1].Atom, out var x)
+            && SExpNode.TryParseFiniteNumber(node.Children[2].Atom, out var y)
+            && SExpNode.TryParseFiniteNumber(node.Children[3].Atom, out var z))
         {
             return new Vector3((float)x, (float)y, (float)z);
         }
@@ -112,11 +112,11 @@ public sealed class SExpParser
     {
         var c = node.Children;
         if (c.Count < 5 || c[1].Atom is not { } team || c[4].Atom is not { } msg
-            || !SExpNode.TryParseNumber(c[2].Atom, out var time))
+            || !SExpNode.TryParseFiniteNumber(c[2].Atom, out var time))
         {
             return null;
         }
-        double? direction = SExpNode.TryParseNumber(c[3].Atom, out var d) ? d : null;
+        double? direction = SExpNode.TryParseFiniteNumber(c[3].Atom, out var d) ? d : null;
         return new HeardMessage(team, time, direction, msg);
     }
 }

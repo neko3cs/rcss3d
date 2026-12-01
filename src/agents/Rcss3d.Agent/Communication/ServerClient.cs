@@ -7,6 +7,8 @@ namespace Rcss3d.Agent.Communication;
 /// <summary>TCP connection to rcssserver3d using 4-byte big-endian length-prefixed ASCII frames.</summary>
 public sealed class ServerClient : IAsyncDisposable
 {
+    public const int MaxFrameBytes = 1024 * 1024;
+
     private readonly TcpClient _tcp = new() { NoDelay = true };
     private readonly byte[] _header = new byte[4];
     private NetworkStream? _stream;
@@ -22,7 +24,7 @@ public sealed class ServerClient : IAsyncDisposable
         var stream = Stream;
         await stream.ReadExactlyAsync(_header, cancellationToken);
         var length = BinaryPrimitives.ReadInt32BigEndian(_header);
-        if (length < 0)
+        if (length < 0 || length > MaxFrameBytes)
         {
             throw new InvalidDataException($"Invalid frame length {length}.");
         }

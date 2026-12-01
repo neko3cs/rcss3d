@@ -9,7 +9,7 @@ public interface IDecisionMaker
     ISkill SelectSkill(WorldModel world, BodyModel body);
 }
 
-/// <summary>Demo decision maker that always waves (equivalent of <c>wave_agent.py</c>).</summary>
+/// <summary>Demo decision maker that always selects <see cref="WaveSkill"/>.</summary>
 public sealed class WaveDecisionMaker : IDecisionMaker
 {
     private readonly WaveSkill _wave = new();

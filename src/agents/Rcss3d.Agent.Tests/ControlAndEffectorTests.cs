@@ -66,12 +66,40 @@ public sealed class ControlAndEffectorTests
     }
 
     [TestMethod]
-    public void WaveSkill_ProducesSameServerTargetsAsPythonScript()
+    public void EffectorBuilder_SanitizesNonFiniteInputs()
+    {
+        var type = RobotType.Nao();
+        var message = new EffectorBuilder()
+            .AddBeam(double.NaN, double.PositiveInfinity, double.NegativeInfinity)
+            .AddJointVelocity(type.FindJoint("hj1")!, double.NaN)
+            .AddJointVelocity(type.FindJoint("hj2")!, double.PositiveInfinity)
+            .Build();
+
+        Assert.AreEqual("(beam 0 0 0)(he1 0)(he2 0)(syn)", message);
+    }
+
+    [TestMethod]
+    public void AgentRuntime_WarnsWhenTeamSideRemainsUnknown()
+    {
+        using var log = new StringWriter();
+        var runtime = new AgentRuntime(new AgentOptions(), new WaveDecisionMaker(), log);
+        const string frameWithoutSide = "(time (now 0.02))(GS (t 0) (pm BeforeKickOff))(HJ (n hj1) (ax 0))";
+
+        for (var i = 0; i <= 10; i++)
+        {
+            runtime.StepOnce(frameWithoutSide);
+        }
+
+        StringAssert.Contains(log.ToString(), "Warning: team side is still Unknown");
+    }
+
+    [TestMethod]
+    public void WaveSkill_ProducesExpectedServerTargets()
     {
         const double t = 0.7;
         var targets = new WaveSkill().Execute(TestWorld(t), new BodyModel(RobotType.Nao()));
 
-        // wave_agent.py targets are in server convention; convert ours back for comparison.
+        // Convert symmetry-flipped joints back to server convention for verification.
         Assert.AreEqual(-45.0 - 25.0 * Math.Sin(3.0 * t), JointSymmetry.Apply("raj2", targets["raj2"]), 1e-9);
         Assert.AreEqual(-45.0 + 35.0 * Math.Cos(4.0 * t), JointSymmetry.Apply("laj4", targets["laj4"]), 1e-9);
         Assert.AreEqual(45.0 - 35.0 * Math.Cos(4.0 * t), JointSymmetry.Apply("raj4", targets["raj4"]), 1e-9);

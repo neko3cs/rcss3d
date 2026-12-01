@@ -12,14 +12,18 @@ public sealed class EffectorBuilder
     /// <summary>Adds a hinge velocity command. <paramref name="velocity"/> is rad/s in internal convention.</summary>
     public EffectorBuilder AddJointVelocity(JointInfo joint, double velocity)
     {
-        var serverVelocity = JointSymmetry.Apply(joint.Perceptor, velocity) + 0.0; // + 0.0 turns -0 into 0
+        var finite = double.IsFinite(velocity) ? velocity : 0.0;
+        var serverVelocity = JointSymmetry.Apply(joint.Perceptor, finite) + 0.0; // + 0.0 turns -0 into 0
         _sb.Append(CultureInfo.InvariantCulture, $"({joint.Effector} {serverVelocity:0.#####})");
         return this;
     }
 
     public EffectorBuilder AddBeam(double x, double y, double rotationDeg)
     {
-        _sb.Append(CultureInfo.InvariantCulture, $"(beam {x:0.###} {y:0.###} {rotationDeg:0.###})");
+        var bx = double.IsFinite(x) ? x : 0.0;
+        var by = double.IsFinite(y) ? y : 0.0;
+        var brot = double.IsFinite(rotationDeg) ? rotationDeg : 0.0;
+        _sb.Append(CultureInfo.InvariantCulture, $"(beam {bx:0.###} {by:0.###} {brot:0.###})");
         return this;
     }
 
