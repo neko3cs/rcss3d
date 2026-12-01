@@ -18,11 +18,11 @@ RoboCup Soccer Simulation 3D（SimSpark / `rcssserver3d`）の実験場リポジ
 
 ```text
 .
-├── Makefile          # サーバー・RoboViz・デモの起動ショートカット
+├── Makefile          # サーバー・RoboViz・エージェントの起動・ビルド・テスト
 ├── docs/             # セットアップ手順・ツール使い方・調査ドキュメント
 ├── notes/            # 調査・実験メモ（LaTeX 等）
 ├── src/
-│   ├── agents/       # エージェント実装（wave_agent.py 等）
+│   ├── agents/       # .NET 11 エージェント実装（Rcss3d.Agent）
 │   ├── server/       # シミュレータサーバー・サンプルエージェント用 Docker Compose
 │   └── tools/        # 関連ツール・解析スクリプト
 └── third_party/      # (gitignored) 検証用の外部チームベースコード置き場
@@ -50,10 +50,12 @@ make roboviz
 
 目的に応じていずれかを実行します。
 
-- **簡易手振りデモ（`src/agents/wave_agent.py`）**
+- **.NET 11 エージェント（`src/agents/Rcss3d.Agent`）**
   ```bash
-  make wave
+  make agent
   ```
+  オプション指定例: `make agent AGENT_ARGS="--unum 3 --team MyTeam"`  
+  ビルド・テストのみ実行する場合: `make agent-build` / `make agent-test`
 - **SimSpark 同梱の最小デモ（`rcssagent3d`）**
   ```bash
   make demo-agent
