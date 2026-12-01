@@ -21,7 +21,7 @@ public sealed class RoboVizDrawer : IRoboVizDrawer
     /// <exception cref="SocketException">The host could not be resolved.</exception>
     public RoboVizDrawer(string host = DefaultHost, int port = DefaultPort)
     {
-        var address = IPAddress.TryParse(host, out var parsed) ? parsed : Dns.GetHostAddresses(host)[0];
+        var address = ResolveAddress(host);
         _socket = new Socket(address.AddressFamily, SocketType.Dgram, ProtocolType.Udp) { Blocking = false };
         try
         {
@@ -32,6 +32,23 @@ public sealed class RoboVizDrawer : IRoboVizDrawer
             _socket.Dispose();
             throw;
         }
+    }
+
+    private static IPAddress ResolveAddress(string host)
+    {
+        if (IPAddress.TryParse(host, out var parsed))
+        {
+            return parsed;
+        }
+        var addresses = Dns.GetHostAddresses(host);
+        var ipv4 = Array.Find(addresses, a => a.AddressFamily == AddressFamily.InterNetwork);
+        if (ipv4 is not null)
+        {
+            return ipv4;
+        }
+        return addresses.Length > 0
+            ? addresses[0]
+            : throw new SocketException((int)SocketError.HostNotFound);
     }
 
     /// <summary>Number of packets dropped because of a send error.</summary>

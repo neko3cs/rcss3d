@@ -2,6 +2,7 @@ using System.Globalization;
 using Rcss3d.Agent.Communication;
 using Rcss3d.Agent.Decision;
 using Rcss3d.Agent.Model;
+using Rcss3d.Agent.Runtime;
 using Rcss3d.Agent.Skill;
 
 namespace Rcss3d.Agent.Tests;
@@ -305,5 +306,61 @@ public sealed class FallAndGetUpTests
         Assert.AreSame(decision.GetUpBack, executor.Current);
         Assert.IsFalse(decision.GetUpBack.IsFinished());
         Assert.AreEqual(0, ((KeyframeSkill)decision.GetUpBack).SlotIndex);
+    }
+
+    [TestMethod]
+    public void KeyframeSkill_AdvancesSlotAcrossFloatingPointTimeBoundary()
+    {
+        var skill = new KeyframeSkill("TwoStep",
+        [
+            new KeyframeSlot(0.02, new Dictionary<string, double> { ["hj1"] = 10.0 }),
+            new KeyframeSlot(0.02, new Dictionary<string, double> { ["hj1"] = 20.0 }),
+        ]);
+        var body = new BodyModel(RobotType.Nao());
+        body.Update(Parser.Parse("(HJ (n hj1) (ax 0))"));
+        var world = World(12.32);
+
+        var first = skill.Execute(world, body);
+        Assert.AreEqual(10.0, first["hj1"], 1e-9);
+        Assert.AreEqual(0, skill.SlotIndex);
+
+        // 12.34 - 12.32 = 0.019999999999999574 in IEEE-754 double; must still advance to slot 1.
+        var second = skill.Execute(Update(world, 12.34), body);
+        Assert.AreEqual(1, skill.SlotIndex);
+        Assert.AreEqual(20.0, second["hj1"], 1e-9);
+        Assert.IsTrue(skill.IsFinished());
+    }
+
+    [TestMethod]
+    public void BasicDecisionMaker_RunsFallTestOnlyOnce()
+    {
+        var decision = new BasicDecisionMaker(RobotType.Nao(), fallTest: "back");
+        var upright = BodyAfter(20, 0, 0, 9.81);
+        var fallen = BodyAfter(20, 0, 9.8, 0.3);
+        var world = World(10.0, "PlayOn");
+
+        Assert.AreEqual("FallTest(back)", decision.SelectSkill(world, upright).Name);
+        Assert.AreSame(decision.GetUpBack, decision.SelectSkill(world, fallen));
+        Assert.AreSame(decision.Wave, decision.SelectSkill(world, upright));
+    }
+
+    [TestMethod]
+    public void AgentRuntime_BeamInterruptsActiveGetUp()
+    {
+        using var log = new StringWriter();
+        var decision = new BasicDecisionMaker(RobotType.Nao());
+        var runtime = new AgentRuntime(new AgentOptions { Draw = false }, decision, log);
+
+        // Confirm FallenBack during PlayOn so GetUpBack starts.
+        for (var i = 0; i < 10; i++)
+        {
+            runtime.StepOnce($"(time (now {1.0 + i * 0.02:F2}))(GS (t 1) (pm PlayOn))(ACC (n torso) (a 0 9.8 0.3))");
+        }
+        StringAssert.Contains(log.ToString(), "-> GetUpBack");
+
+        // Transition to Goal_Left triggers beam and must immediately switch back to Wave.
+        var msg = runtime.StepOnce("(time (now 2.00))(GS (t 2) (pm Goal_Left))(ACC (n torso) (a 0 9.8 0.3))");
+        StringAssert.StartsWith(msg, "(beam ");
+        StringAssert.Contains(log.ToString(), "GetUpBack -> Wave");
     }
 }
