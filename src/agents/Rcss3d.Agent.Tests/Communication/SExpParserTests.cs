@@ -79,6 +79,19 @@ public static class SExpParserTests
             p.HeardMessages[0].Direction.ShouldBeNull();
             p.HeardMessages[0].Message.ShouldBe("ok");
         }
+
+        [Fact]
+        public void チーム内通信でエンコードした発話は記号を含んでも1つのメッセージとしてそのまま読み取る()
+        {
+            var encoded = TeamComm.Encode(new TeamMessage(11, new System.Numerics.Vector2(15.9f, -10.9f), true, new System.Numerics.Vector2(-15.9f, 10.9f)));
+
+            var p = new SExpParser().Parse($"(hear FC-neko3cs 12.30 -45 {encoded})");
+
+            var heard = p.HeardMessages.ShouldHaveSingleItem();
+            heard.Team.ShouldBe("FC-neko3cs");
+            heard.Direction.ShouldBe(-45.0);
+            heard.Message.ShouldBe(encoded);
+        }
     }
 
     public class 壊れた入力や非有限値を安全に処理する
