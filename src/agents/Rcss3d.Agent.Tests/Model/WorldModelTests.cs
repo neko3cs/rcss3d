@@ -220,4 +220,124 @@ public static class WorldModelTests
             world.Ball.Confidence.ShouldBe(1.0);
         }
     }
+
+    public class 他選手の観測をフィールド座標へ変換して保持する
+    {
+        /// <summary>自己位置を (-2, 1)・向き 90°・胴体高さ 0.4 m にリセットした世界モデル。</summary>
+        private static WorldModel Located(BodyModel body, string? teamName = null)
+        {
+            var world = new WorldModel(teamName: teamName);
+            world.Update(Parse(Time(1.0)), body);
+            world.ResetPose(-2.0, 1.0, 90.0, 0.4);
+            return world;
+        }
+
+        [Fact]
+        public void 頭が見えていれば頭の位置を代表点として自チーム基準のフィールド座標に変換する()
+        {
+            var body = BodyWithHead(0, 0);
+            var world = Located(body);
+
+            world.Update(Parse(Time(1.0) + "(See (P (team Opp) (id 7) (head (pol 2 0 0)) (rfoot (pol 2.1 5 -15))))"), body);
+
+            // 向き 90° なので正面 2 m は +y 方向。高さは胴体 0.4 m + カメラ 0.16 m。
+            var player = world.OtherPlayers.ShouldHaveSingleItem();
+            player.Team.ShouldBe("Opp");
+            player.Id.ShouldBe(7);
+            player.LastSeenTime.ShouldBe(1.0);
+            player.FieldPosition.X.ShouldBe(-2f, 1e-5f);
+            player.FieldPosition.Y.ShouldBe(3f, 1e-5f);
+            player.FieldPosition.Z.ShouldBe(0.56f, 1e-5f);
+            player.Position2D.ShouldBe(new Vector2(player.FieldPosition.X, player.FieldPosition.Y));
+        }
+
+        [Fact]
+        public void 頭が見えなければ見えた部位の平均を代表点にする()
+        {
+            var body = BodyWithHead(0, 0);
+            var world = Located(body);
+
+            world.Update(Parse(Time(1.0) + "(See (P (team Opp) (id 7) (lfoot (pol 1 10 0)) (rfoot (pol 1 -10 0))))"), body);
+
+            // 左右 ±10° の平均は正面 cos(10°) m。
+            var player = world.OtherPlayers.ShouldHaveSingleItem();
+            player.FieldPosition.X.ShouldBe(-2f, 1e-5f);
+            player.FieldPosition.Y.ShouldBe(1f + (float)Math.Cos(double.DegreesToRadians(10.0)), 1e-5f);
+        }
+
+        [Fact]
+        public void 自チーム名と一致する選手を味方としそれ以外を相手として分類する()
+        {
+            var body = BodyWithHead(0, 0);
+            var world = Located(body, teamName: "Neko");
+
+            world.Update(Parse(Time(1.0) + "(See (P (team Neko) (id 3) (head (pol 2 0 0))) (P (team Opp) (id 3) (head (pol 3 0 0))))"), body);
+
+            world.OtherPlayers.Count.ShouldBe(2);
+            world.Teammates.ShouldHaveSingleItem().Team.ShouldBe("Neko");
+            world.Opponents.ShouldHaveSingleItem().Team.ShouldBe("Opp");
+        }
+
+        [Fact]
+        public void 同じチームと背番号の選手は重複させず最新の観測で上書きする()
+        {
+            var body = BodyWithHead(0, 0);
+            var world = Located(body);
+            world.Update(Parse(Time(1.0) + "(See (P (team Opp) (id 7) (head (pol 2 0 0))))"), body);
+
+            world.Update(Parse(Time(1.06) + "(See (P (team Opp) (id 7) (head (pol 3 0 0))))"), body);
+
+            var player = world.OtherPlayers.ShouldHaveSingleItem();
+            player.FieldPosition.Y.ShouldBe(4f, 1e-5f);
+            player.LastSeenTime.ShouldBe(1.06);
+        }
+
+        [Fact]
+        public void 自分自身の観測は他選手一覧に入れない()
+        {
+            // 下を向くとサーバーは自機の足を自チーム・自背番号の選手として送る。障害物とみなすと自分の足を避けて旋回し続ける。
+            var body = BodyWithHead(0, -45);
+            var world = new WorldModel(teamName: "Neko");
+            world.Update(Parse(Time(1.0) + "(GS (unum 7) (team left) (t 0) (pm PlayOn))"), body);
+            world.ResetPose(-2.0, 1.0, 90.0, 0.4);
+
+            world.Update(Parse(Time(1.0)
+                + "(See (P (team Neko) (id 7) (rfoot (pol 0.4 -10 -60)) (lfoot (pol 0.4 10 -60)))"
+                + " (P (team Neko) (id 3) (head (pol 2 0 0))) (P (team Opp) (id 7) (head (pol 3 0 0))))"), body);
+
+            world.OtherPlayers.Count.ShouldBe(2);
+            world.OtherPlayers.ShouldNotContain(p => p.Team == "Neko" && p.Id == 7);
+            world.Teammates.ShouldHaveSingleItem().Id.ShouldBe(3);
+            world.Opponents.ShouldHaveSingleItem().Id.ShouldBe(7); // 相手チームの同じ背番号は除外しない
+        }
+
+        [Fact]
+        public void 自己位置が未推定ならフィールド座標を算出できないため記録しない()
+        {
+            var world = new WorldModel();
+
+            world.Update(Parse(Time(1.0) + "(See (P (team Opp) (id 7) (head (pol 2 0 0))))"), BodyWithHead(0, 0));
+
+            world.OtherPlayers.ShouldBeEmpty();
+        }
+    }
+
+    public class 未観測の他選手を失効させる
+    {
+        [Fact]
+        public void 失効時間以内は保持し超えて見えなければ取り除く()
+        {
+            var body = BodyWithHead(0, 0);
+            var world = new WorldModel();
+            world.Update(Parse(Time(1.0)), body);
+            world.ResetPose(0.0, 0.0, 0.0, 0.4);
+            world.Update(Parse(Time(1.0) + "(See (P (team Opp) (id 7) (head (pol 2 0 0))))"), body);
+
+            world.Update(Parse(Time(1.0 + WorldModel.PlayerTimeoutSeconds - 0.1)), body);
+            world.OtherPlayers.Count.ShouldBe(1);
+
+            world.Update(Parse(Time(1.0 + WorldModel.PlayerTimeoutSeconds + 0.02)), body);
+            world.OtherPlayers.ShouldBeEmpty();
+        }
+    }
 }

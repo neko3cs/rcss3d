@@ -4,11 +4,12 @@ using Rcss3d.Agent.Communication;
 namespace Rcss3d.Agent.Model;
 
 /// <summary>
-/// 意思決定層とスキル層が共有する世界状態。時刻・試合状態に加え、自己位置（F-07）とボール状態（F-06）を保持する。
-/// 位置はすべて自チーム基準のフィールド座標（自陣ゴールが −x）。
+/// 意思決定層とスキル層が共有する世界状態。時刻・試合状態に加え、自己位置（F-07）・ボール状態（F-06）・
+/// 他選手の位置（F-16 の障害物）を保持する。位置はすべて自チーム基準のフィールド座標（自陣ゴールが −x）。
 /// </summary>
 /// <param name="localizer">自己位置推定器。<c>null</c> なら <see cref="LandmarkLocalizer"/>。</param>
-public sealed class WorldModel(ILocalizer? localizer = null)
+/// <param name="teamName">自チーム名（他選手の敵味方判定に使う）。<c>null</c> なら全員を相手とみなす。</param>
+public sealed class WorldModel(ILocalizer? localizer = null, string? teamName = null)
 {
     /// <summary>この時間（s）以内に観測したボールを「新しい」とみなす（視覚 60ms 周期の 4 回分程度）。</summary>
     public const double BallFreshSeconds = 0.25;
@@ -19,8 +20,14 @@ public sealed class WorldModel(ILocalizer? localizer = null)
     /// <summary>この時間（s）を超えて未観測のボール推定は失効させる。</summary>
     public const double BallTimeoutSeconds = 3.0;
 
+    /// <summary>この時間（s）を超えて未観測の他選手は失効させる。</summary>
+    public const double PlayerTimeoutSeconds = 3.0;
+
     /// <summary>自己位置推定器。</summary>
     private readonly ILocalizer _localizer = localizer ?? new LandmarkLocalizer();
+
+    /// <summary>観測済みで失効していない他選手。</summary>
+    private readonly List<PlayerState> _otherPlayers = [];
 
     /// <summary>自己位置を最後に更新（予測・推定・リセット）したサーバー時刻（s）。</summary>
     private double? _lastPoseTime;
@@ -55,6 +62,18 @@ public sealed class WorldModel(ILocalizer? localizer = null)
     /// <summary>推定したボール状態。</summary>
     public BallState Ball { get; private set; } = BallState.Unknown;
 
+    /// <summary>自チーム名（<c>null</c> なら未設定）。</summary>
+    public string? TeamName { get; } = teamName;
+
+    /// <summary>観測済みで失効していない他選手（味方・相手の両方。自機自身の観測は含まない）。</summary>
+    public IReadOnlyList<PlayerState> OtherPlayers => _otherPlayers;
+
+    /// <summary><see cref="OtherPlayers"/> のうち自チームの選手。</summary>
+    public IReadOnlyList<PlayerState> Teammates => [.. _otherPlayers.Where(p => p.IsTeammate)];
+
+    /// <summary><see cref="OtherPlayers"/> のうち相手チーム（またはチーム不明）の選手。</summary>
+    public IReadOnlyList<PlayerState> Opponents => [.. _otherPlayers.Where(p => !p.IsTeammate)];
+
     /// <summary>最終観測からの経過時間（s）。未観測なら <c>null</c>。</summary>
     public double? BallAge => Ball.LastSeenTime is { } seen ? ServerTime - seen : null;
 
@@ -87,6 +106,7 @@ public sealed class WorldModel(ILocalizer? localizer = null)
 
         UpdateSelfPose(perception.VisionObjects, body);
         UpdateBall(perception.VisionObjects, body);
+        UpdatePlayers(perception.VisionObjects, body);
     }
 
     /// <summary>
@@ -147,5 +167,67 @@ public sealed class WorldModel(ILocalizer? localizer = null)
                 IsVisible = Ball.IsVisible && vision is null,
                 Confidence = Math.Exp(-Math.Max(0.0, age) / BallConfidenceTimeConstant), // 時刻の巻き戻りで 1 を超えないように
             };
+    }
+
+    /// <summary>
+    /// 失効した他選手を除き、視覚に写った選手の代表点をフィールド座標へ変換して記録する。
+    /// 自己位置が未推定のサイクルはフィールド座標を算出できないため観測を捨てる。
+    /// 下を向くとサーバーは自機の足・腕も自チーム・自背番号の選手として送るため、自機自身の観測（<see cref="IsSelf"/>）は除外する。
+    /// チーム名・背番号の揃った選手は同一人物を上書きし、背番号不明の選手は同定できないため視覚ごとに入れ替える。
+    /// </summary>
+    private void UpdatePlayers(VisionObservation? vision, BodyModel body)
+    {
+        _otherPlayers.RemoveAll(p => ServerTime - p.LastSeenTime > PlayerTimeoutSeconds);
+        if (vision is null || !SelfPose.HasEstimate)
+        {
+            return;
+        }
+        _otherPlayers.RemoveAll(p => p.Id is null);
+        foreach (var seen in vision.Players)
+        {
+            if (IsSelf(seen) || RepresentativePoint(seen) is not { } camera)
+            {
+                continue;
+            }
+            var level = Vector3.Transform(Vector3.Transform(camera, body.CameraToTorso), body.TorsoToLevel);
+            var state = new PlayerState(
+                seen.Team,
+                seen.Id,
+                SelfPose.LevelToField(level),
+                ServerTime,
+                TeamName is not null && seen.Team == TeamName);
+            var index = seen.Id is null ? -1 : _otherPlayers.FindIndex(p => p.Team == seen.Team && p.Id == seen.Id);
+            if (index >= 0)
+            {
+                _otherPlayers[index] = state;
+            }
+            else
+            {
+                _otherPlayers.Add(state);
+            }
+        }
+    }
+
+    /// <summary>観測した選手が自機自身（自チーム名・自背番号が既知で両方一致）か。</summary>
+    private bool IsSelf(VisionPlayer seen) =>
+        TeamName is not null && Unum is not null && seen.Team == TeamName && seen.Id == Unum;
+
+    /// <summary>選手の代表点（カメラ座標系）。<c>head</c> があればそれを、無ければ見えた部位の平均を返す。部位が無ければ <c>null</c>。</summary>
+    internal static Vector3? RepresentativePoint(VisionPlayer player)
+    {
+        if (player.BodyParts.TryGetValue("head", out var head))
+        {
+            return head.ToCartesian();
+        }
+        if (player.BodyParts.Count == 0)
+        {
+            return null;
+        }
+        var sum = Vector3.Zero;
+        foreach (var part in player.BodyParts.Values)
+        {
+            sum += part.ToCartesian();
+        }
+        return sum / player.BodyParts.Count;
     }
 }

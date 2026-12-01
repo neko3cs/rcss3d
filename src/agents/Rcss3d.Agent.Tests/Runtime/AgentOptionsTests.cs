@@ -41,6 +41,7 @@ public static class AgentOptionsTests
             o.Draw.ShouldBeTrue();
             o.DrawPort.ShouldBe(32769);
             o.Walk.ShouldBeNull();
+            o.Soccer.ShouldBeFalse();
         }
 
         [Fact]
@@ -49,6 +50,16 @@ public static class AgentOptionsTests
             var o = AgentOptions.Parse(["--walk", "0.5", "-0.25", "1"]);
 
             o.Walk.ShouldBe(new WalkCommand(0.5, -0.25, 1.0));
+        }
+
+        [Fact]
+        public void サッカーモードの指定を読み取り首振りや歩行指令は変えない()
+        {
+            var o = AgentOptions.Parse(["--soccer"]);
+
+            o.Soccer.ShouldBeTrue();
+            o.HeadTrack.ShouldBeFalse(); // 首振りの自動有効化は Program.cs が行う
+            o.Walk.ShouldBeNull();
         }
     }
 

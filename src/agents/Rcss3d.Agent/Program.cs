@@ -30,7 +30,18 @@ using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);
 
 var log = Console.Out;
 using var drawer = CreateDrawer(options, log);
-var decisionMaker = new BasicDecisionMaker(RobotType.Nao(options.RobotType ?? 0), options.FallTest, options.Walk);
+var robotType = RobotType.Nao(options.RobotType ?? 0);
+IDecisionMaker decisionMaker;
+if (options.Soccer)
+{
+    // サッカーではボールを追い続ける必要があるため、--head-track 未指定でも首振りを有効にする。
+    options = options with { HeadTrack = true };
+    decisionMaker = new SoccerDecisionMaker(robotType);
+}
+else
+{
+    decisionMaker = new BasicDecisionMaker(robotType, options.FallTest, options.Walk);
+}
 var runtime = new AgentRuntime(options, decisionMaker, log, drawer);
 try
 {
