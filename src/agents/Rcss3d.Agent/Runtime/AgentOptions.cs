@@ -41,9 +41,12 @@ public sealed record AgentOptions
     /// <summary>診断用の転倒方向（<c>front</c>/<c>back</c>/<c>left</c>/<c>right</c>）。<c>null</c> なら無効。</summary>
     public string? FallTest { get; init; }
 
+    /// <summary>ボール追従・探索の首振り（F-10、<c>--head-track</c>）をボディスキルの首目標に上書きするか。</summary>
+    public bool HeadTrack { get; init; }
+
     /// <summary>使い方の表示文字列。</summary>
     public const string Usage =
-        "Usage: Rcss3d.Agent [--host <host>] [--port <port>] [--team <name>] [--unum <1-11>] [--type <0-4>] [--beam <x> <y> <rot>] [--no-draw] [--draw-host <host>] [--draw-port <port>] [--fall-test <front|back|left|right>]";
+        "Usage: Rcss3d.Agent [--host <host>] [--port <port>] [--team <name>] [--unum <1-11>] [--type <0-4>] [--beam <x> <y> <rot>] [--no-draw] [--draw-host <host>] [--draw-port <port>] [--fall-test <front|back|left|right>] [--head-track]";
 
     /// <summary>コマンドライン引数を解析する。</summary>
     /// <exception cref="ArgumentException">未知のオプション、値の欠落、または範囲外・不正な値。</exception>
@@ -65,6 +68,7 @@ public sealed record AgentOptions
                 "--draw-host" => options with { DrawHost = ValidateHost(Next(), "--draw-host") },
                 "--draw-port" => options with { DrawPort = ParseInt(Next(), 1, 65535, "--draw-port") },
                 "--fall-test" => options with { FallTest = ValidateFallTest(Next()) },
+                "--head-track" => options with { HeadTrack = true },
                 _ => throw new ArgumentException($"Unknown option '{args[i]}'."),
             };
         }

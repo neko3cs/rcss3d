@@ -35,7 +35,7 @@ public static class FallStateExtensions
     }
 }
 
-/// <summary>自機の固有受容状態（関節角・IMU・転倒状態）。FK/IK は今後ここに追加する（F-05）。</summary>
+/// <summary>自機の固有受容状態（関節角・IMU・転倒状態）と、それに基づく順運動学・逆運動学（F-05）。</summary>
 /// <param name="type">ロボットタイプ。</param>
 public sealed class BodyModel(RobotType type)
 {
@@ -83,6 +83,53 @@ public sealed class BodyModel(RobotType type)
 
     /// <summary>確定済みの転倒状態。</summary>
     public FallState FallState { get; private set; }
+
+    /// <summary>加速度を一度でも受信したか。</summary>
+    public bool HasAccel => _hasAccel;
+
+    /// <summary>現在の首の関節角から求めたカメラ（頭部）座標系 → 胴体座標系の変換（未受信の関節は 0°）。</summary>
+    public Matrix4x4 CameraToTorso => Kinematics.CameraToTorso(Type.Links, Angle("hj1"), Angle("hj2"));
+
+    /// <summary>
+    /// 胴体座標系 → 水平化座標系（向きは胴体のヨーのまま、z 軸を鉛直上向きにそろえた座標系）の回転。
+    /// 平滑化した加速度（重力反力）から胴体のロール・ピッチを求める。加速度未受信なら単位行列。
+    /// </summary>
+    public Matrix4x4 TorsoToLevel
+    {
+        get
+        {
+            if (!_hasAccel)
+            {
+                return Matrix4x4.Identity;
+            }
+            // サーバー ACC（x = 右, y = 前, z = 上）→ FCP 胴体座標系（x = 前, y = 左, z = 上）。
+            var up = new Vector3(FilteredAccel.Y, -FilteredAccel.X, FilteredAccel.Z);
+            if (up.LengthSquared() < 1e-6f)
+            {
+                return Matrix4x4.Identity;
+            }
+            up = Vector3.Normalize(up);
+            var axis = Vector3.Cross(up, Vector3.UnitZ);
+            var sin = axis.Length();
+            if (sin < 1e-6f)
+            {
+                return up.Z > 0 ? Matrix4x4.Identity : Matrix4x4.CreateRotationX(MathF.PI);
+            }
+            var angle = MathF.Atan2(sin, Vector3.Dot(up, Vector3.UnitZ));
+            return Matrix4x4.CreateFromAxisAngle(axis / sin, angle);
+        }
+    }
+
+    /// <summary>現在の関節角から脚の順運動学を計算する（未受信の関節は 0°）。</summary>
+    public LegFrames ComputeLegFrames(LegSide side) =>
+        Kinematics.LegToTorso(Type.Links, side, [.. Kinematics.LegJoints(side).Select(Angle)]);
+
+    /// <summary>足首目標（胴体基準）から脚の関節角を逆算する（<see cref="Kinematics.SolveLegIK"/>）。</summary>
+    public LegIKResult SolveLegIK(LegSide side, Vector3 ankleRelTorso, double footYawDeg = 0.0, double footPitchDeg = 0.0, double footRollDeg = 0.0) =>
+        Kinematics.SolveLegIK(Type, side, ankleRelTorso, footYawDeg, footPitchDeg, footRollDeg);
+
+    /// <summary>関節角（deg・内部表現）。未受信なら 0°。</summary>
+    private double Angle(string joint) => _angles.GetValueOrDefault(joint);
 
     /// <summary>知覚情報で関節角・IMU・転倒状態を更新する。非有限な加速度は無視する。</summary>
     public void Update(Perception perception)
