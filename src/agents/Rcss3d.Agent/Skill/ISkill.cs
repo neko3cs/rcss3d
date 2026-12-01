@@ -2,29 +2,34 @@ using Rcss3d.Agent.Model;
 
 namespace Rcss3d.Agent.Skill;
 
-/// <summary>Target joint angles in degrees (internal convention), keyed by perceptor name.</summary>
+/// <summary>関節名（知覚器名）→ 目標角（deg・内部表現）の辞書。</summary>
 public sealed class JointTargets : Dictionary<string, double>
 {
     /// <summary>
-    /// Optional P-gain override in (rad/s) per degree of error for these targets. Fast keyframe motions
-    /// (get-up) need stiffer tracking than the controller default; <c>null</c> uses the default.
+    /// この目標に適用する P ゲイン（(rad/s)/deg）。<c>null</c> ならコントローラ既定。
+    /// 高速なキーフレーム（起き上がり等）は既定より強い追従が必要なため上書きする。
     /// </summary>
     public double? Gain { get; set; }
 }
 
-/// <summary>A motion skill (walk, kick, get-up, ...). Skills only output target angles.</summary>
+/// <summary>モーションスキル（歩行・キック・起き上がり等）。スキルは目標角の出力のみを担う。</summary>
 public interface ISkill
 {
+    /// <summary>スキル名（ログ・描画用）。</summary>
     string Name { get; }
 
-    /// <summary>When <c>false</c>, <see cref="SkillExecutor"/> keeps running it until it finishes.</summary>
+    /// <summary><c>false</c> の場合、<see cref="SkillExecutor"/> は完了まで実行を継続する。</summary>
     bool Interruptible { get; }
 
+    /// <summary>現在の状態で実行可能か。</summary>
     bool IsReady(WorldModel world, BodyModel body);
 
+    /// <summary>1 サイクル分の目標角を計算する。</summary>
     JointTargets Execute(WorldModel world, BodyModel body);
 
+    /// <summary>スキルが完了したか。</summary>
     bool IsFinished();
 
+    /// <summary>内部状態を初期化し、最初から実行できる状態に戻す。</summary>
     void Reset();
 }

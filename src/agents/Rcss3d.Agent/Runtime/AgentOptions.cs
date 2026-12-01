@@ -2,38 +2,51 @@ using System.Globalization;
 
 namespace Rcss3d.Agent.Runtime;
 
+/// <summary>コマンドライン引数から得るエージェントの起動オプション。</summary>
 public sealed record AgentOptions
 {
+    /// <summary>rcssserver3d のホスト。</summary>
     public string Host { get; init; } = "127.0.0.1";
 
+    /// <summary>rcssserver3d のエージェント用 TCP ポート。</summary>
     public int Port { get; init; } = 3100;
 
+    /// <summary>チーム名（空白・括弧を含まない印字可能 ASCII）。</summary>
     public string TeamName { get; init; } = "FC-neko3cs";
 
+    /// <summary>背番号（1〜11）。</summary>
     public int Unum { get; init; } = 2;
 
-    /// <summary>Hetero NAO type 0–4, or <c>null</c> for the standard <c>nao.rsg</c> scene.</summary>
+    /// <summary>NAO 異種タイプ 0〜4。<c>null</c> なら標準の <c>nao.rsg</c> シーン。</summary>
     public int? RobotType { get; init; }
 
+    /// <summary>beam 先 x（m、自チーム基準。自陣のみのため 0 以下）。</summary>
     public double BeamX { get; init; } = -2.0;
 
+    /// <summary>beam 先 y（m、自チーム基準）。</summary>
     public double BeamY { get; init; }
 
+    /// <summary>beam 時の向き（deg）。</summary>
     public double BeamRotation { get; init; }
 
-    /// <summary>Send RoboViz debug drawings (disable with <c>--no-draw</c>).</summary>
+    /// <summary>RoboViz デバッグ描画を送信するか（<c>--no-draw</c> で無効）。</summary>
     public bool Draw { get; init; } = true;
 
+    /// <summary>RoboViz のホスト。</summary>
     public string DrawHost { get; init; } = "127.0.0.1";
 
+    /// <summary>RoboViz の UDP ポート。</summary>
     public int DrawPort { get; init; } = 32769;
 
-    /// <summary>Optional diagnostic fall direction (<c>front</c>/<c>back</c>/<c>left</c>/<c>right</c>).</summary>
+    /// <summary>診断用の転倒方向（<c>front</c>/<c>back</c>/<c>left</c>/<c>right</c>）。<c>null</c> なら無効。</summary>
     public string? FallTest { get; init; }
 
+    /// <summary>使い方の表示文字列。</summary>
     public const string Usage =
         "Usage: Rcss3d.Agent [--host <host>] [--port <port>] [--team <name>] [--unum <1-11>] [--type <0-4>] [--beam <x> <y> <rot>] [--no-draw] [--draw-host <host>] [--draw-port <port>] [--fall-test <front|back|left|right>]";
 
+    /// <summary>コマンドライン引数を解析する。</summary>
+    /// <exception cref="ArgumentException">未知のオプション、値の欠落、または範囲外・不正な値。</exception>
     public static AgentOptions Parse(IReadOnlyList<string> args)
     {
         var options = new AgentOptions();
@@ -58,11 +71,13 @@ public sealed record AgentOptions
         return options;
     }
 
+    /// <summary>[<paramref name="min"/>, <paramref name="max"/>] の整数として解析する。</summary>
     private static int ParseInt(string text, int min, int max, string name) =>
         int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) && v >= min && v <= max
             ? v
             : throw new ArgumentException($"{name} must be an integer in [{min}, {max}].");
 
+    /// <summary>beam の x を解析する（自陣のみ許可するため 0 以下）。</summary>
     private static double ParseBeamX(string text)
     {
         var x = ParseFiniteDouble(text, "--beam x");
@@ -71,19 +86,23 @@ public sealed record AgentOptions
             : throw new ArgumentException("--beam x must be <= 0 (own half only).");
     }
 
+    /// <summary>有限の実数として解析する。</summary>
     private static double ParseFiniteDouble(string text, string name) =>
         double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && double.IsFinite(v)
             ? v
             : throw new ArgumentException($"{name} must be a finite number (got '{text}').");
 
+    /// <summary>ホスト名が空白のみでないことを検証する。</summary>
     private static string ValidateHost(string host, string name) =>
         !string.IsNullOrWhiteSpace(host) ? host : throw new ArgumentException($"{name} must not be empty.");
 
+    /// <summary>チーム名が S 式に埋め込める文字（空白・括弧なしの印字可能 ASCII）だけかを検証する。</summary>
     private static string ValidateTeam(string name) =>
         name.Length > 0 && name.All(c => c is > ' ' and <= '~' and not '(' and not ')')
             ? name
             : throw new ArgumentException("--team must be non-empty printable ASCII without spaces or parentheses.");
 
+    /// <summary>転倒試験の方向が front/back/left/right のいずれかかを検証する。</summary>
     private static string ValidateFallTest(string dir) => dir is "front" or "back" or "left" or "right"
         ? dir
         : throw new ArgumentException("--fall-test must be one of: front, back, left, right.");

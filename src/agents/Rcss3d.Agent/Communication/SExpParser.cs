@@ -2,9 +2,10 @@ using System.Numerics;
 
 namespace Rcss3d.Agent.Communication;
 
-/// <summary>Converts a raw server frame into a <see cref="Perception"/>. Unknown tags are skipped.</summary>
+/// <summary>サーバーの生フレームを <see cref="Perception"/> に変換する。未知のタグは読み飛ばす。</summary>
 public sealed class SExpParser
 {
+    /// <summary>1 フレームを解析する。関節角はここで内部表現（対称補正済み）へ変換する。</summary>
     public Perception Parse(string raw)
     {
         double? serverTime = null;
@@ -76,6 +77,7 @@ public sealed class SExpParser
         };
     }
 
+    /// <summary><c>GS</c> ノードを解析する。欠落・不正な項目は <c>null</c>。</summary>
     private static GameStateInfo ParseGameState(SExpNode node)
     {
         double? gameTime = SExpNode.TryParseFiniteNumber(node.FindAtom("t"), out var t) ? t : null;
@@ -86,11 +88,12 @@ public sealed class SExpParser
         {
             "left" => TeamSide.Left,
             "right" => TeamSide.Right,
-            _ => null, // absent or invalid: keep the side already confirmed by WorldModel
+            _ => null, // 欠落・不正値は null とし、WorldModel が確定済みのサイドを維持する
         };
         return new GameStateInfo(gameTime, node.FindAtom("pm"), unum, side, sl, sr);
     }
 
+    /// <summary><c>(tag x y z)</c> 形式を 3 次元ベクトルとして解析する。欠落・非有限値なら <c>null</c>。</summary>
     private static Vector3? ParseVector(SExpNode? node)
     {
         if (node is null || node.Children.Count < 4)
@@ -106,7 +109,7 @@ public sealed class SExpParser
         return null;
     }
 
-    // (hear <team> <time> self|<direction> <msg>)
+    /// <summary><c>(hear &lt;team&gt; &lt;time&gt; self|&lt;direction&gt; &lt;msg&gt;)</c> を解析する。不正な形式なら <c>null</c>。</summary>
     private static HeardMessage? ParseHear(SExpNode node)
     {
         var c = node.Children;

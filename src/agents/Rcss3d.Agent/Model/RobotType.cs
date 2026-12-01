@@ -2,29 +2,33 @@ using Rcss3d.Agent.Communication;
 
 namespace Rcss3d.Agent.Model;
 
-/// <summary>
-/// A hinge joint. <see cref="Min"/>/<see cref="Max"/> are in degrees in the internal
-/// (symmetry-corrected) convention.
-/// </summary>
+/// <summary>ヒンジ関節の定義。可動範囲 <see cref="Min"/>/<see cref="Max"/> は deg・内部表現（対称補正済み）。</summary>
+/// <param name="Perceptor">知覚器名（例: <c>laj1</c>）。</param>
+/// <param name="Effector">エフェクタ名（例: <c>lae1</c>）。</param>
+/// <param name="Min">可動範囲の下限（deg・内部表現）。</param>
+/// <param name="Max">可動範囲の上限（deg・内部表現）。</param>
 public sealed record JointInfo(string Perceptor, string Effector, double Min, double Max)
 {
-    /// <summary>Creates a joint from the server-convention range (specification §1.4 table).</summary>
+    /// <summary>サーバー表現の可動範囲（仕様 §1.4 の表）から関節を作成する。反転関節は範囲を符号反転して入れ替える。</summary>
     public static JointInfo FromServerRange(string perceptor, string effector, double serverMin, double serverMax) =>
         JointSymmetry.IsFlipped(perceptor)
             ? new JointInfo(perceptor, effector, -serverMax, -serverMin)
             : new JointInfo(perceptor, effector, serverMin, serverMax);
 
+    /// <summary>角度（deg）を可動範囲内に丸める。</summary>
     public double Clamp(double degrees) => Math.Clamp(degrees, Min, Max);
 }
 
-/// <summary>Robot-type data (joint set, limits, beam height). See architecture §6-7.</summary>
+/// <summary>ロボットタイプ固有のデータ（関節構成・可動範囲・beam 高さ）。アーキテクチャ §6-7 参照。</summary>
 public sealed class RobotType
 {
-    /// <summary>Server hinge speed limit (<c>$MaxAbsJointSpeed</c> = 351.77 deg/s).</summary>
+    /// <summary>サーバーの関節速度上限（rad/s。<c>$MaxAbsJointSpeed</c> = 351.77 deg/s）。</summary>
     public const double ServerMaxJointSpeedRadPerSec = 6.1395;
 
+    /// <summary>知覚器名 → 関節定義の索引。</summary>
     private readonly Dictionary<string, JointInfo> _byPerceptor;
 
+    /// <summary>ロボットタイプを作成する（生成は <see cref="Nao"/> 経由）。</summary>
     private RobotType(int typeId, IReadOnlyList<JointInfo> joints, double beamHeight)
     {
         TypeId = typeId;
@@ -33,20 +37,26 @@ public sealed class RobotType
         _byPerceptor = joints.ToDictionary(j => j.Perceptor);
     }
 
+    /// <summary>NAO 異種タイプ番号（0〜4）。</summary>
     public int TypeId { get; }
 
+    /// <summary>全関節の定義。</summary>
     public IReadOnlyList<JointInfo> Joints { get; }
 
+    /// <summary>関節数。</summary>
     public int JointCount => Joints.Count;
 
-    /// <summary>Recommended height for unofficial beam (FCP <c>Robot.BEAM_HEIGHTS</c>).</summary>
+    /// <summary>非公式 beam 時の推奨高さ（m、FCP <c>Robot.BEAM_HEIGHTS</c>）。</summary>
     public double BeamHeight { get; }
 
+    /// <summary>知覚器名から関節を探す。存在しなければ <c>null</c>。</summary>
     public JointInfo? FindJoint(string perceptor) => _byPerceptor.GetValueOrDefault(perceptor);
 
+    /// <summary>タイプ 0〜4 ごとの beam 高さ（m）。</summary>
     private static readonly double[] BeamHeights = [0.4, 0.43, 0.4, 0.46, 0.4];
 
-    /// <summary>Creates the joint table for NAO hetero type 0–4 (type 4 adds toe joints).</summary>
+    /// <summary>NAO 異種タイプ 0〜4 の関節表を作成する（タイプ 4 はつま先関節を追加）。</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="typeId"/> が 0〜4 の範囲外。</exception>
     public static RobotType Nao(int typeId = 0)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(typeId);
