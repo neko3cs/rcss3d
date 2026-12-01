@@ -22,6 +22,9 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
     /// <summary>チームサイド未確定の警告を出すサイクル。</summary>
     private const int UnassignedSideWarnCycle = 10;
 
+    /// <summary>RoboViz に描く自己位置の向きを示す線の長さ（m）。</summary>
+    private const float HeadingLineLength = 0.5f;
+
     /// <summary>転倒時に再 beam するまでの最小間隔（サイクル。50 Hz で 1 s）。</summary>
     private const int FallRebeamCooldownCycles = 50;
 
@@ -42,6 +45,9 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
 
     /// <summary>試合・時刻などの世界状態。</summary>
     private readonly WorldModel _world = new();
+
+    /// <summary>首振り（F-10）。<see cref="AgentOptions.HeadTrack"/> 有効時にボディスキルの首目標を上書きする。</summary>
+    private readonly HeadSkill _head = new();
 
     /// <summary>実際に使う描画器（未指定時は何もしない描画器）。</summary>
     private readonly IRoboVizDrawer _drawer = drawer ?? NullRoboVizDrawer.Instance;
@@ -100,6 +106,7 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
             {
                 _effectors.AddBeam(options.BeamX, options.BeamY, options.BeamRotation);
                 _executor.Reset();
+                _world.ResetPose(options.BeamX, options.BeamY, options.BeamRotation, _body.Type.BeamHeight);
                 _beamedPlayMode = _world.PlayMode;
                 _lastBeamCycle = Cycles;
                 log.WriteLine($"Beam to ({options.BeamX}, {options.BeamY}, {options.BeamRotation}) in {_world.PlayMode}.");
@@ -111,7 +118,7 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
         }
 
         var skill = decisionMaker.SelectSkill(_world, _body);
-        var targets = _executor.Execute(skill, _world, _body);
+        var targets = OverlayHead(_executor.Execute(skill, _world, _body));
         foreach (var (joint, velocity) in _controller.ComputeVelocities(_body.Type, _body.CurrentAngles, targets))
         {
             _effectors.AddJointVelocity(joint, velocity);
@@ -137,6 +144,28 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
         return _effectors.Build();
     }
 
+    /// <summary>
+    /// 首振りが有効で、中断可能なボディスキルを直立中に実行しているときだけ、首の目標を <see cref="HeadSkill"/> で上書きする
+    /// （起き上がりなど中断不可のモーションは首も含めてそのまま再生する）。スキルの返した辞書は変更しない。
+    /// </summary>
+    private JointTargets OverlayHead(JointTargets targets)
+    {
+        if (!options.HeadTrack || _executor.Current is not { Interruptible: true } || _body.FallState.IsFallen)
+        {
+            return targets;
+        }
+        var merged = new JointTargets { Gain = targets.Gain };
+        foreach (var (joint, angle) in targets)
+        {
+            merged[joint] = angle;
+        }
+        foreach (var (joint, angle) in _head.Execute(_world, _body))
+        {
+            merged[joint] = angle;
+        }
+        return merged;
+    }
+
     /// <summary>転倒状態・スキルの遷移をログに出力する。</summary>
     private void LogTransitions()
     {
@@ -153,7 +182,8 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
     }
 
     /// <summary>
-    /// エージェント状態を RoboViz に描画する（F-15）: 頭上注釈と、beam 位置の円・状態ラベルを描いてバッファを切り替える。
+    /// エージェント状態を RoboViz に描画する（F-15）: 頭上注釈と、自己位置の円・向き・状態ラベル、見えているボールと視線を描いて
+    /// バッファを切り替える。自己位置が未推定なら beam 位置に描く。
     /// セット名と絶対座標への反転にチームサイドが必要なため、サイド確定までは描画しない。
     /// </summary>
     private void Draw()
@@ -175,13 +205,33 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
             _lastAgentAnnotation = annotation;
         }
 
-        // beam 座標は自チーム基準（自ゴールが -x）。RoboViz はフィールド絶対座標なので右チームは反転する。
+        // 自チーム基準の座標（自陣ゴールが -x）を RoboViz のフィールド絶対座標へ。右チームは 180° 反転する。
         var mirror = side == TeamSide.Right ? -1.0f : 1.0f;
-        var home = new Vector2((float)options.BeamX * mirror, (float)options.BeamY * mirror);
         var set = RoboVizDrawer.PlayerSetPrefix(side, unum) + "status";
-        _drawer.DrawCircle(set, home, 0.3f, 2.0f, color);
-        _drawer.DrawAnnotation(set, new Vector3(home, 0.6f), FormattableString.Invariant(
-            $"#{unum} {skillName} {fall} t={_world.ServerTime:F1}"), color);
+        var pose = _world.SelfPose;
+        if (pose.HasEstimate)
+        {
+            var self = pose.Position2D * mirror;
+            var (sin, cos) = MathF.SinCos((float)double.DegreesToRadians(pose.YawDeg));
+            var heading = new Vector2(cos, sin) * mirror * HeadingLineLength;
+            _drawer.DrawCircle(set, self, 0.3f, 2.0f, color);
+            _drawer.DrawLine(set, new Vector3(self, 0.0f), new Vector3(self + heading, 0.0f), 2.0f, color);
+            _drawer.DrawAnnotation(set, new Vector3(self, 0.6f), FormattableString.Invariant(
+                $"#{unum} {skillName} {fall} t={_world.ServerTime:F1} conf={pose.Confidence:F2}"), color);
+            if (_world.IsBallFresh && _world.Ball.FieldPosition is { } ball)
+            {
+                var ballAbs = new Vector3(ball.X * mirror, ball.Y * mirror, ball.Z);
+                _drawer.DrawPoint(set, ballAbs, 8.0f, RgbColor.Orange);
+                _drawer.DrawLine(set, new Vector3(self, pose.Position.Z), ballAbs, 1.0f, RgbColor.Yellow);
+            }
+        }
+        else
+        {
+            var home = new Vector2((float)options.BeamX * mirror, (float)options.BeamY * mirror);
+            _drawer.DrawCircle(set, home, 0.3f, 2.0f, color);
+            _drawer.DrawAnnotation(set, new Vector3(home, 0.6f), FormattableString.Invariant(
+                $"#{unum} {skillName} {fall} t={_world.ServerTime:F1}"), color);
+        }
         _drawer.SwapBuffers(set);
     }
 }
