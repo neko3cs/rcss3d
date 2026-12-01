@@ -27,11 +27,21 @@ public sealed class EffectorBuilder
         return this;
     }
 
+    /// <summary>
+    /// Adds a <c>say</c> command (specification §1.7). Besides the 1–20 printable ASCII characters without spaces or
+    /// parentheses, sequences known to truncate the message are rejected: <c>'</c>, <c>"</c>, a trailing or repeated
+    /// <c>\</c>, and a leading <c>;</c> (FCP <c>Radio.py</c>).
+    /// </summary>
     public EffectorBuilder AddSay(string message)
     {
         if (message.Length is 0 or > 20 || !message.All(c => c is >= '!' and <= '~' and not '(' and not ')'))
         {
             throw new ArgumentException("say message must be 1-20 printable ASCII characters without spaces or parentheses.", nameof(message));
+        }
+        if (message.AsSpan().ContainsAny('\'', '"') || message.EndsWith('\\') || message.Contains(@"\\", StringComparison.Ordinal)
+            || message.StartsWith(';'))
+        {
+            throw new ArgumentException("say message must not contain quotes, a trailing or repeated backslash, or a leading semicolon.", nameof(message));
         }
         _sb.Append("(say ").Append(message).Append(')');
         return this;

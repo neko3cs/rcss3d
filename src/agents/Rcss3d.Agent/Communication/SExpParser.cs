@@ -86,8 +86,7 @@ public sealed class SExpParser
         {
             "left" => TeamSide.Left,
             "right" => TeamSide.Right,
-            null => null,
-            _ => TeamSide.Unknown,
+            _ => null, // absent or invalid: keep the side already confirmed by WorldModel
         };
         return new GameStateInfo(gameTime, node.FindAtom("pm"), unum, side, sl, sr);
     }
