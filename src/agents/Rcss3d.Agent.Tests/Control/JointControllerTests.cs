@@ -7,6 +7,7 @@ namespace Rcss3d.Agent.Tests.Control;
 /// <summary>関節 P 制御（F-03）: 目標角度（deg）と現在角度から角速度指令（rad/s）を求める。</summary>
 public static class JointControllerTests
 {
+    /// <summary>算出結果リストから指定したパーセプタ名の角速度（rad/s）を取り出す。</summary>
     private static double VelocityOf(IReadOnlyList<(JointInfo Joint, double Velocity)> velocities, string perceptor) =>
         velocities.Single(v => v.Joint.Perceptor == perceptor).Velocity;
 

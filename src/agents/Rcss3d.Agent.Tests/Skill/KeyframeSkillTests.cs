@@ -7,6 +7,7 @@ namespace Rcss3d.Agent.Tests.Skill;
 /// <summary>キーフレーム動作再生（F-09）: 時間と目標関節角の表を線形補間して再生する。</summary>
 public static class KeyframeSkillTests
 {
+    /// <summary>補間・スロット遷移検証用の 2 スロット構成キーフレームスキルを生成する。</summary>
     private static KeyframeSkill TwoSlotSkill() => new(
         "Test",
         [

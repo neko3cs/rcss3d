@@ -8,6 +8,7 @@ namespace Rcss3d.Agent.Tests.Drawing;
 /// <summary>RoboViz 描画パケット（F-15）: バイナリ UDP プロトコルへのエンコード。</summary>
 public static class RoboVizPacketsTests
 {
+    /// <summary>パケット検証で使用する代表色（赤）。</summary>
     private static readonly RgbColor Red = RgbColor.Red;
 
     /// <summary>文字列（ASCII）・バイト列・1 バイト整数を連結して期待パケットを作る。</summary>

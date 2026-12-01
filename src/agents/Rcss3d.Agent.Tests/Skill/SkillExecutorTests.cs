@@ -83,22 +83,31 @@ public static class SkillExecutorTests
         }
     }
 
+    /// <summary>割り込み可否・完了状態・リセット回数を制御・観測できるテスト用スキルスタブ。</summary>
     private sealed class StubSkill(string name, bool interruptible) : ISkill
     {
+        /// <inheritdoc />
         public string Name => name;
 
+        /// <inheritdoc />
         public bool Interruptible => interruptible;
 
+        /// <summary><see cref="IsFinished"/> が返す完了フラグ。</summary>
         public bool Finished { get; set; }
 
+        /// <summary><see cref="Reset"/> が呼ばれた累計回数。</summary>
         public int ResetCount { get; private set; }
 
+        /// <inheritdoc />
         public bool IsReady(WorldModel world, BodyModel body) => true;
 
+        /// <inheritdoc />
         public JointTargets Execute(WorldModel world, BodyModel body) => [];
 
+        /// <inheritdoc />
         public bool IsFinished() => Finished;
 
+        /// <inheritdoc />
         public void Reset() => ResetCount++;
     }
 }
