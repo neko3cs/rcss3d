@@ -12,11 +12,15 @@ namespace Rcss3d.Agent.Decision;
 /// </summary>
 public sealed class BasicDecisionMaker : IDecisionMaker
 {
-    public BasicDecisionMaker(RobotType type)
+    private readonly ISkill? _fallTest;
+    private bool _fallTestDone;
+
+    public BasicDecisionMaker(RobotType type, string? fallTest = null)
     {
         GetUpFront = new KeyframeSkill("GetUpFront", GetUpMotions.GetUpFront(type.TypeId));
         GetUpBack = new KeyframeSkill("GetUpBack", GetUpMotions.GetUpBack(type.TypeId));
         GetUpSide = new KeyframeSkill("GetUpSide", GetUpMotions.Flip());
+        _fallTest = fallTest is not null ? new FallTestSkill(fallTest) : null;
     }
 
     public ISkill Wave { get; } = new WaveSkill();
@@ -33,6 +37,14 @@ public sealed class BasicDecisionMaker : IDecisionMaker
         if (world.IsBeamable)
         {
             return Wave;
+        }
+        if (body.FallState.IsFallen)
+        {
+            _fallTestDone = true;
+        }
+        if (_fallTest is not null && !_fallTestDone && body.FallState == FallState.Upright)
+        {
+            return _fallTest;
         }
         return body.FallState switch
         {

@@ -28,7 +28,7 @@ using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);
 
 var log = Console.Out;
 using var drawer = CreateDrawer(options, log);
-var decisionMaker = new BasicDecisionMaker(RobotType.Nao(options.RobotType ?? 0));
+var decisionMaker = new BasicDecisionMaker(RobotType.Nao(options.RobotType ?? 0), options.FallTest);
 var runtime = new AgentRuntime(options, decisionMaker, log, drawer);
 try
 {

@@ -29,24 +29,54 @@ public static class GetUpMotions
 
     /// <summary>Get up from lying face down.</summary>
     public static IReadOnlyList<KeyframeSlot> GetUpFront(int robotType) =>
-        Compose(SelectByType(robotType, FrontType0, FrontType1, FrontType2, FrontType3, FrontType4));
+        ComposeGetUp(SelectByType(robotType, FrontType0, FrontType1, FrontType2, FrontType3, FrontType4));
 
     /// <summary>Get up from lying on the back.</summary>
     public static IReadOnlyList<KeyframeSlot> GetUpBack(int robotType) =>
-        Compose(SelectByType(robotType, BackType0, BackType1, BackType2, BackType3, BackType4));
+        ComposeGetUp(SelectByType(robotType, BackType0, BackType1, BackType2, BackType3, BackType4));
 
     /// <summary>
     /// Roll from a side onto the front/back (FCP <c>Flip.xml</c>); afterwards the posture is re-evaluated and
     /// <see cref="GetUpFront"/> / <see cref="GetUpBack"/> takes over.
     /// </summary>
     public static IReadOnlyList<KeyframeSlot> Flip() =>
-        Compose(
+        ComposeFlip(
         [
             new KeyframeSlot(0.30, new Dictionary<string, double> { ["laj1"] = -120, ["raj1"] = -120 }),
             new KeyframeSlot(0.30, new Dictionary<string, double> { ["laj2"] = 80, ["raj2"] = 80 }),
         ]);
 
-    private static KeyframeSlot[] Compose(IReadOnlyList<KeyframeSlot> motion)
+    private static KeyframeSlot[] ComposeGetUp(IReadOnlyList<KeyframeSlot> motion)
+    {
+        // FCP get-up motions end in a deep crouch; shift weight forward (arms forward, ankles flexed)
+        // and rise smoothly through two intermediate stances before straightening to upright.
+        var crouchForward = new Dictionary<string, double>(ZeroPose)
+        {
+            ["llj3"] = 55.0, ["rlj3"] = 55.0,
+            ["llj4"] = -90.0, ["rlj4"] = -90.0,
+            ["llj5"] = 48.0, ["rlj5"] = 48.0,
+            ["laj1"] = 60.0, ["raj1"] = 60.0,
+        };
+        var midStand = new Dictionary<string, double>(ZeroPose)
+        {
+            ["llj3"] = 20.0, ["rlj3"] = 20.0,
+            ["llj4"] = -35.0, ["rlj4"] = -35.0,
+            ["llj5"] = 20.0, ["rlj5"] = 20.0,
+            ["laj1"] = 20.0, ["raj1"] = 20.0,
+        };
+        return
+        [
+            new KeyframeSlot(ZeroMoveTime, ZeroPose),
+            new KeyframeSlot(ZeroSettleTime, ZeroPose),
+            .. motion,
+            new KeyframeSlot(0.35, crouchForward),
+            new KeyframeSlot(0.40, midStand),
+            new KeyframeSlot(0.40, ZeroPose),
+            new KeyframeSlot(FinalHoldTime, ZeroPose),
+        ];
+    }
+
+    private static KeyframeSlot[] ComposeFlip(IReadOnlyList<KeyframeSlot> motion)
     {
         var final = new Dictionary<string, double>(ZeroPose);
         foreach (var slot in motion)
