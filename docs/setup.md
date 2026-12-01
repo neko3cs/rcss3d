@@ -86,6 +86,23 @@ make agent AGENT_ARGS="--team Opponent --unum 1 --soccer --beam -1.5 0 0"
 
 両チームが `BeforeKickOff` でフィールドに配置されたら、RoboViz 画面で **`K`** キーを押すとキックオフします。
 
+### 11vs11 チーム対戦を動かす例
+
+サーバーの異種タイプ制約（Type 0〜3 を自動配分）を満たした状態で 1 チーム 11 体、または 11vs11 の計 22 体を一括起動できます。
+
+```bash
+# 11vs11（FC-neko3cs 11 体 vs Opponent 11 体）を一括起動
+make match-11v11
+
+# 1 チーム分のみ起動（他チームと対戦させる場合）
+make team TEAM=FC-neko3cs
+
+# 人数を変えて試す例（3vs3）
+make match-11v11 PLAYERS=3
+```
+
+`Ctrl + C` で起動した全エージェントをまとめて停止できます。
+
 ### 主な起動オプション（`AGENT_ARGS`）
 
 | オプション | 既定値 | 内容 |
@@ -94,8 +111,9 @@ make agent AGENT_ARGS="--team Opponent --unum 1 --soccer --beam -1.5 0 0"
 | `--team <name>` | `FC-neko3cs` | チーム名（空白・括弧なしの ASCII） |
 | `--unum <1-11>` | `2` | 背番号 |
 | `--type <0-4>` | なし（標準 NAO） | 異種 NAO ロボットタイプ |
-| `--beam <x> <y> <rot>` | `-2.0 0 0` | `BeforeKickOff` 時の配置位置（自陣側 `x <= 0`）と向き（deg） |
-| `--soccer` | 無効 | 1vs1 サッカー FSM（探索・アプローチ・回避・キック・起き上がり、`--head-track` 自動有効） |
+| `--beam <x> <y> <rot>` | `-2.0 0 0`（`--soccer` 未指定時） | `BeforeKickOff` 時の配置位置（自陣側 `x <= 0`）と向き（deg）。`--soccer` で未指定時はフォーメーション初期配置 |
+| `--soccer` | 無効 | サッカー FSM（探索・アプローチ・回避・キック・チーム戦術・チーム通信、`--head-track` 自動有効） |
+| `--fat-proxy` | 無効 | FatProxy モード（関節速度の代わりに `(proxy dash/kick ...)` を送信） |
 | `--walk <fwd> <side> <turn>` | 無効 | IK 歩行テスト（各成分 `[-1, 1]`） |
 | `--head-track` | 無効 | ボール追従・探索の首振りを有効化 |
 | `--fall-test <front\|back\|left\|right>` | 無効 | 転倒・起き上がりの診断テスト |

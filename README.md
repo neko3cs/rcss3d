@@ -57,6 +57,9 @@ make agent
 # 1vs1 サッカー対戦（別ターミナルで 2 チーム起動）
 make agent AGENT_ARGS="--team FC-neko3cs --unum 1 --soccer --beam -1.5 0 0"
 make agent AGENT_ARGS="--team Opponent --unum 1 --soccer --beam -1.5 0 0"
+
+# 11vs11 サッカー対戦（計 22 体を一括起動）
+make match-11v11
 ```
 
 RoboViz 画面で **`K`** キーを押すとキックオフします。  
