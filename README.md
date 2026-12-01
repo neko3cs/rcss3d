@@ -13,6 +13,7 @@ RoboCup Soccer Simulation 3D（SimSpark / `rcssserver3d`）の実験場リポジ
 | [環境構築・実行手順](docs/setup.md) | Docker / RoboViz / .NET 11 エージェントのセットアップ・実行手順 |
 | [RoboViz の使い方](docs/roboviz.md) | 起動方法・ポート `3200` 設定・ショートカット一覧 |
 | [ベースコード比較](docs/base-codebases.md) | Python / C++ / Java の代表的な公開ベースコード比較 |
+| [学習手法・ツール調査](docs/learning.md) | 学習項目・アルゴリズム（CMA-ES / PPO / MARL）・ツール・.NET 組み込み方針 |
 
 ## ディレクトリ構成
 
