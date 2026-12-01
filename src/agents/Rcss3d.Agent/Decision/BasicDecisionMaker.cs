@@ -4,17 +4,22 @@ using Rcss3d.Agent.Skill;
 namespace Rcss3d.Agent.Decision;
 
 /// <summary>
-/// Milestone 2 decision maker: waves while standing and gets up when fallen (specification §3 state machine).
-/// In beamable play modes (<c>BeforeKickOff</c> / <c>Goal_*</c>) a fallen robot is reset by <c>beam</c> in
-/// <c>AgentRuntime</c> instead of getting up (UT <c>naobehavior.cc</c>). Non-interruptible get-ups are kept
-/// running to completion by <see cref="SkillExecutor"/>; a get-up that finished while the robot is still down
-/// is restarted (it is reset when selected again).
+/// マイルストーン 2 の意思決定器: 立っている間は手を振り、転倒したら起き上がる（仕様 §3 の状態機械）。
+/// beam 可能モード（<c>BeforeKickOff</c> / <c>Goal_*</c>）では起き上がらず <c>AgentRuntime</c> の <c>beam</c> でリセットする
+/// （UT <c>naobehavior.cc</c>）。中断不可の起き上がりは <see cref="SkillExecutor"/> が完了まで継続し、
+/// 完了後も倒れたままなら再選択によりリセットして再試行する。
 /// </summary>
 public sealed class BasicDecisionMaker : IDecisionMaker
 {
+    /// <summary>転倒試験スキル（無効なら <c>null</c>）。</summary>
     private readonly ISkill? _fallTest;
+
+    /// <summary>転倒試験で一度倒れたか（以降は試験スキルを選ばない）。</summary>
     private bool _fallTestDone;
 
+    /// <summary>ロボットタイプに合わせた起き上がりスキルを準備する。</summary>
+    /// <param name="type">ロボットタイプ（起き上がりモーションの選択に使用）。</param>
+    /// <param name="fallTest">診断用の転倒方向。<c>null</c> なら転倒試験なし。</param>
     public BasicDecisionMaker(RobotType type, string? fallTest = null)
     {
         GetUpFront = new KeyframeSkill("GetUpFront", GetUpMotions.GetUpFront(type.TypeId));
@@ -23,15 +28,19 @@ public sealed class BasicDecisionMaker : IDecisionMaker
         _fallTest = fallTest is not null ? new FallTestSkill(fallTest) : null;
     }
 
+    /// <summary>手を振るデモスキル（既定動作）。</summary>
     public ISkill Wave { get; } = new WaveSkill();
 
+    /// <summary>うつ伏せからの起き上がり。</summary>
     public ISkill GetUpFront { get; }
 
+    /// <summary>仰向けからの起き上がり。</summary>
     public ISkill GetUpBack { get; }
 
-    /// <summary>Rolls from a side onto front/back; the matching get-up is chosen once the posture is re-evaluated.</summary>
+    /// <summary>横倒しからうつ伏せ／仰向けへ転がる。姿勢の再判定後に対応する起き上がりへ移る。</summary>
     public ISkill GetUpSide { get; }
 
+    /// <summary>プレイモードと転倒状態から今サイクルのスキルを選ぶ。</summary>
     public ISkill SelectSkill(WorldModel world, BodyModel body)
     {
         if (world.IsBeamable)

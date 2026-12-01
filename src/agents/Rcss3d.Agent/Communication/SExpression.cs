@@ -2,32 +2,38 @@ using System.Globalization;
 
 namespace Rcss3d.Agent.Communication;
 
-/// <summary>A node of an S-expression: either an atom or a list of child nodes.</summary>
+/// <summary>S 式のノード。アトムか子ノードのリストのいずれか。</summary>
 public sealed class SExpNode
 {
+    /// <summary>アトム用の共有空リスト。</summary>
     private static readonly IReadOnlyList<SExpNode> NoChildren = [];
 
+    /// <summary>ノードを作成する（生成は <see cref="FromAtom"/> / <see cref="FromList"/> 経由）。</summary>
     private SExpNode(string? atom, IReadOnlyList<SExpNode> children)
     {
         Atom = atom;
         Children = children;
     }
 
-    /// <summary>Atom text, or <c>null</c> when this node is a list.</summary>
+    /// <summary>アトムの文字列。リストなら <c>null</c>。</summary>
     public string? Atom { get; }
 
+    /// <summary>子ノード（アトムなら空）。</summary>
     public IReadOnlyList<SExpNode> Children { get; }
 
+    /// <summary>アトムか。</summary>
     public bool IsAtom => Atom is not null;
 
-    /// <summary>The leading atom of a list such as <c>(HJ ...)</c>, or <c>null</c>.</summary>
+    /// <summary><c>(HJ ...)</c> のようなリストの先頭アトム。該当しなければ <c>null</c>。</summary>
     public string? Tag => !IsAtom && Children.Count > 0 ? Children[0].Atom : null;
 
+    /// <summary>アトムノードを作成する。</summary>
     public static SExpNode FromAtom(string atom) => new(atom, NoChildren);
 
+    /// <summary>リストノードを作成する。</summary>
     public static SExpNode FromList(IReadOnlyList<SExpNode> children) => new(null, children);
 
-    /// <summary>Finds the first child list whose tag equals <paramref name="tag"/>.</summary>
+    /// <summary>タグが <paramref name="tag"/> の最初の子リストを探す。</summary>
     public SExpNode? Find(string tag)
     {
         foreach (var child in Children)
@@ -40,14 +46,14 @@ public sealed class SExpNode
         return null;
     }
 
-    /// <summary>Returns the atom at <paramref name="index"/> of the child list tagged <paramref name="tag"/>.</summary>
+    /// <summary>タグ <paramref name="tag"/> の子リストの <paramref name="index"/> 番目のアトムを返す。</summary>
     public string? FindAtom(string tag, int index = 1)
     {
         var node = Find(tag);
         return node is not null && node.Children.Count > index ? node.Children[index].Atom : null;
     }
 
-    /// <summary>Parses a number, accepting <c>nan</c>/<c>inf</c> as produced by the server.</summary>
+    /// <summary>数値を解析する。サーバーが出力する <c>nan</c>/<c>inf</c> も受け付ける。</summary>
     public static bool TryParseNumber(string? text, out double value)
     {
         if (text is null)
@@ -63,14 +69,15 @@ public sealed class SExpNode
         return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
     }
 
-    /// <summary>Parses a finite number, rejecting <c>nan</c> and <c>inf</c>.</summary>
+    /// <summary>有限の数値を解析する。<c>nan</c>/<c>inf</c> は拒否する。</summary>
     public static bool TryParseFiniteNumber(string? text, out double value) =>
         TryParseNumber(text, out value) && double.IsFinite(value);
 }
 
-/// <summary>Reads a server frame, which is a concatenation of top-level S-expressions.</summary>
+/// <summary>トップレベル S 式が連結されたサーバーフレームを読み取る。</summary>
 public static class SExpReader
 {
+    /// <summary>フレーム中のトップレベルノードをすべて読み取る。余分な <c>)</c> は無視し、閉じていないリストは捨てる。</summary>
     public static IReadOnlyList<SExpNode> ReadAll(ReadOnlySpan<char> text)
     {
         var roots = new List<SExpNode>();
@@ -89,7 +96,7 @@ public static class SExpReader
                 i++;
                 if (stack.Count == 0)
                 {
-                    continue; // stray ')' — ignore rather than fail the whole frame
+                    continue; // 余分な ')' はフレーム全体を失敗させず無視する
                 }
                 var node = SExpNode.FromList(stack.Pop());
                 if (stack.Count == 0)
@@ -123,7 +130,7 @@ public static class SExpReader
                 }
             }
         }
-        // Truncated frame: unclosed lists are dropped.
+        // 途中で切れたフレーム: 閉じていないリストは捨てる。
         return roots;
     }
 }
