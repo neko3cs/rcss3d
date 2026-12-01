@@ -19,7 +19,78 @@ public sealed record JointInfo(string Perceptor, string Effector, double Min, do
     public double Clamp(double degrees) => Math.Clamp(degrees, Min, Max);
 }
 
-/// <summary>ロボットタイプ固有のデータ（関節構成・可動範囲・beam 高さ）。アーキテクチャ §6-7 参照。</summary>
+/// <summary>
+/// 異種タイプごとのリンク長（m、F-17）。座標は FCP 準拠の胴体座標系（x = 前, y = 左, z = 上）で、
+/// 値は FCP <c>world/commons/robots/nao{0..4}.xml</c> のアンカーと <c>Inverse_Kinematics.NAO_SPECS_PER_ROBOT</c> から取った。
+/// </summary>
+/// <param name="HipOffsetY">胴体中心から左右の股関節までの横方向距離（左は +y、右は −y）。</param>
+/// <param name="TorsoToHipX">胴体原点から股関節中心までの前後距離（股関節は後方なので負）。</param>
+/// <param name="TorsoToHipZ">胴体原点から股関節中心までの上下距離（下方なので負）。</param>
+/// <param name="HipToThighZ">股関節から大腿リンク原点までの下方距離（<c>lthigh</c> アンカー z）。</param>
+/// <param name="ThighToKneeZ">大腿リンク原点から膝関節までの下方距離。</param>
+/// <param name="UpperLegDepth">股関節に対する膝関節の前方オフセット。</param>
+/// <param name="KneeToShankZ">膝関節から下腿リンク原点までの下方距離。</param>
+/// <param name="ShankToAnkleZ">下腿リンク原点から足首関節までの下方距離。</param>
+/// <param name="AnkleToFootX">足首関節から足リンク中心までの前方距離。</param>
+/// <param name="AnkleToFootZ">足首関節から足リンク中心までの上下オフセット（下方なので負）。</param>
+/// <param name="TorsoToNeckZ">胴体原点から首ヨー関節（<c>hj1</c>）までの高さ。</param>
+/// <param name="NeckToHeadPitchZ">首ヨー関節から首ピッチ関節（<c>hj2</c>）までの高さ。</param>
+/// <param name="HeadPitchToCameraZ">首ピッチ関節から頭部（カメラ）原点までの高さ。</param>
+public sealed record RobotLinkParams(
+    double HipOffsetY,
+    double TorsoToHipX,
+    double TorsoToHipZ,
+    double HipToThighZ,
+    double ThighToKneeZ,
+    double UpperLegDepth,
+    double KneeToShankZ,
+    double ShankToAnkleZ,
+    double AnkleToFootX,
+    double AnkleToFootZ,
+    double TorsoToNeckZ,
+    double NeckToHeadPitchZ,
+    double HeadPitchToCameraZ)
+{
+    /// <summary>股関節から膝関節までの上下距離（IK の upper leg height）。</summary>
+    public double UpperLegHeight => HipToThighZ + ThighToKneeZ;
+
+    /// <summary>股関節から膝関節までの直線距離。</summary>
+    public double UpperLegLength => Math.Sqrt(UpperLegHeight * UpperLegHeight + UpperLegDepth * UpperLegDepth);
+
+    /// <summary>膝関節から足首関節までの距離（IK の lower leg length）。</summary>
+    public double LowerLegLength => KneeToShankZ + ShankToAnkleZ;
+
+    /// <summary>NAO 異種タイプ 0〜4 のリンク長。</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="typeId"/> が 0〜4 の範囲外。</exception>
+    public static RobotLinkParams Nao(int typeId)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(typeId);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(typeId, 4);
+        var standard = new RobotLinkParams(
+            HipOffsetY: 0.055,
+            TorsoToHipX: -0.01,
+            TorsoToHipZ: -0.115,
+            HipToThighZ: 0.04,
+            ThighToKneeZ: 0.08,
+            UpperLegDepth: 0.005,
+            KneeToShankZ: 0.045,
+            ShankToAnkleZ: 0.055,
+            AnkleToFootX: 0.03,
+            AnkleToFootZ: -0.04,
+            TorsoToNeckZ: 0.09,
+            NeckToHeadPitchZ: 0.065,
+            HeadPitchToCameraZ: 0.005);
+        return typeId switch
+        {
+            1 => standard with { HipToThighZ = 0.05832, ShankToAnkleZ = 0.07332 },
+            3 => standard with { HipOffsetY = 0.072954143, HipToThighZ = 0.067868424, ShankToAnkleZ = 0.082868424 },
+            4 => standard with { AnkleToFootX = 0.012241172 },
+            _ => standard,
+        };
+    }
+}
+
+/// <summary>ロボットタイプ固有のデータ（関節構成・可動範囲・リンク長・beam 高さ）。アーキテクチャ §6-7 参照。</summary>
 public sealed class RobotType
 {
     /// <summary>サーバーの関節速度上限（rad/s。<c>$MaxAbsJointSpeed</c> = 351.77 deg/s）。</summary>
@@ -32,6 +103,7 @@ public sealed class RobotType
     private RobotType(int typeId, IReadOnlyList<JointInfo> joints, double beamHeight)
     {
         TypeId = typeId;
+        Links = RobotLinkParams.Nao(typeId);
         Joints = joints;
         BeamHeight = beamHeight;
         _byPerceptor = joints.ToDictionary(j => j.Perceptor);
@@ -45,6 +117,9 @@ public sealed class RobotType
 
     /// <summary>関節数。</summary>
     public int JointCount => Joints.Count;
+
+    /// <summary>順運動学・逆運動学に使うリンク長（F-17）。</summary>
+    public RobotLinkParams Links { get; }
 
     /// <summary>非公式 beam 時の推奨高さ（m、FCP <c>Robot.BEAM_HEIGHTS</c>）。</summary>
     public double BeamHeight { get; }
