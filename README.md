@@ -10,7 +10,7 @@ RoboCup Soccer Simulation 3D（SimSpark / `rcssserver3d`）の実験場リポジ
 | [RCSS3D 概要・最新トレンド](docs/overview.md) | リーグの意義・仕組み・最近の流行（DRL / MuJoCo 移行 / 強豪チーム・国内動向） |
 | [エージェント共通仕様書](docs/specification.md) | 通信プロトコル・関節仕様・機能一覧・ステートマシン図・実装ロードマップ |
 | [王道アーキテクチャ設計](docs/architecture.md) | 6 層設計（パッケージ図・クラス図・アクティビティ図・シーケンス図） |
-| [環境構築](docs/setup.md) | Docker / RoboViz の入手・配置 / 依存関係 |
+| [環境構築・実行手順](docs/setup.md) | Docker / RoboViz / .NET 11 エージェントのセットアップ・実行手順 |
 | [RoboViz の使い方](docs/roboviz.md) | 起動方法・ポート `3200` 設定・ショートカット一覧 |
 | [ベースコード比較](docs/base-codebases.md) | Python / C++ / Java の代表的な公開ベースコード比較 |
 
@@ -46,25 +46,21 @@ make server
 make roboviz
 ```
 
-### 3. エージェントを起動
+### 3. .NET 11 エージェントを起動
 
-目的に応じていずれかを実行します。
+別ターミナルで以下を実行します（`src/agents/Rcss3d.Agent`）。
 
-- **.NET 11 エージェント（`src/agents/Rcss3d.Agent`）**
-  ```bash
-  make agent
-  ```
-  オプション指定例: `make agent AGENT_ARGS="--unum 3 --team MyTeam"`  
-  ビルド・テストのみ実行する場合: `make agent-build` / `make agent-test`
-- **SimSpark 同梱の最小デモ（`rcssagent3d`）**
-  ```bash
-  make demo-agent
-  ```
-- **FC Portugal ベースコード（`third_party/FCPCodebase` を配置している場合）**
-  ```bash
-  cd third_party/FCPCodebase && .venv/bin/python Run_One_vs_One.py -i 127.0.0.1 -p 3100 -m 3200 -u 2
-  ```
-  RoboViz 画面で **`K`** キーを押すとキックオフします。
+```bash
+# 単体起動（デフォルト: team=FC-neko3cs, unum=2）
+make agent
+
+# 1vs1 サッカー対戦（別ターミナルで 2 チーム起動）
+make agent AGENT_ARGS="--team FC-neko3cs --unum 1 --soccer --beam -1.5 0 0"
+make agent AGENT_ARGS="--team Opponent --unum 1 --soccer --beam -1.5 0 0"
+```
+
+RoboViz 画面で **`K`** キーを押すとキックオフします。  
+ビルド・テストのみ実行する場合は `make agent-build` / `make agent-test` を使用します。オプション一覧や詳細なセットアップ手順は [docs/setup.md](docs/setup.md) を参照してください。
 
 ### 停止
 
