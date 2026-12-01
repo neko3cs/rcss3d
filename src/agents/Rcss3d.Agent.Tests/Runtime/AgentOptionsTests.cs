@@ -1,8 +1,9 @@
 using Rcss3d.Agent.Runtime;
+using Rcss3d.Agent.Skill;
 
 namespace Rcss3d.Agent.Tests.Runtime;
 
-/// <summary>コマンドライン引数: 接続先・チーム登録・beam 位置・描画・転倒テストの設定。</summary>
+/// <summary>コマンドライン引数: 接続先・チーム登録・beam 位置・描画・転倒テスト・歩行指令の設定。</summary>
 public static class AgentOptionsTests
 {
     public class 有効なCLI引数をオプションへ解釈する
@@ -39,6 +40,15 @@ public static class AgentOptionsTests
             o.BeamX.ShouldBe(-2.0);
             o.Draw.ShouldBeTrue();
             o.DrawPort.ShouldBe(32769);
+            o.Walk.ShouldBeNull();
+        }
+
+        [Fact]
+        public void 歩行指令の前後と左右と旋回の速度比を読み取る()
+        {
+            var o = AgentOptions.Parse(["--walk", "0.5", "-0.25", "1"]);
+
+            o.Walk.ShouldBe(new WalkCommand(0.5, -0.25, 1.0));
         }
     }
 
@@ -52,13 +62,16 @@ public static class AgentOptionsTests
             { ["--beam", "nan", "0", "0"] },
             { ["--fall-test", "diagonal"] },
             { ["--type", "5"] },
+            { ["--walk", "1.5", "0", "0"] },
+            { ["--walk", "0", "nan", "0"] },
+            { ["--walk", "0", "0"] },
             { ["--port"] },
             { ["--unknown"] },
         };
 
         [Theory]
         [MemberData(nameof(InvalidArguments))]
-        public void 範囲外の値や自陣外のbeamや未知のオプションや値の欠落はArgumentExceptionで拒否する(string[] args) =>
+        public void 範囲外の値や自陣外のbeamや非有限の歩行指令や未知のオプションや値の欠落はArgumentExceptionで拒否する(string[] args) =>
             Should.Throw<ArgumentException>(() => AgentOptions.Parse(args)).ShouldBeOfType<ArgumentException>();
     }
 }

@@ -1,4 +1,5 @@
 using System.Globalization;
+using Rcss3d.Agent.Skill;
 
 namespace Rcss3d.Agent.Runtime;
 
@@ -44,9 +45,12 @@ public sealed record AgentOptions
     /// <summary>ボール追従・探索の首振り（F-10、<c>--head-track</c>）をボディスキルの首目標に上書きするか。</summary>
     public bool HeadTrack { get; init; }
 
+    /// <summary>直立中に IK 歩行（F-11、<c>--walk</c>）する指令（各成分 [-1, 1] の速度比）。<c>null</c> なら従来どおり手を振る。</summary>
+    public WalkCommand? Walk { get; init; }
+
     /// <summary>使い方の表示文字列。</summary>
     public const string Usage =
-        "Usage: Rcss3d.Agent [--host <host>] [--port <port>] [--team <name>] [--unum <1-11>] [--type <0-4>] [--beam <x> <y> <rot>] [--no-draw] [--draw-host <host>] [--draw-port <port>] [--fall-test <front|back|left|right>] [--head-track]";
+        "Usage: Rcss3d.Agent [--host <host>] [--port <port>] [--team <name>] [--unum <1-11>] [--type <0-4>] [--beam <x> <y> <rot>] [--no-draw] [--draw-host <host>] [--draw-port <port>] [--fall-test <front|back|left|right>] [--head-track] [--walk <forward> <sideways> <turn>]";
 
     /// <summary>コマンドライン引数を解析する。</summary>
     /// <exception cref="ArgumentException">未知のオプション、値の欠落、または範囲外・不正な値。</exception>
@@ -69,6 +73,10 @@ public sealed record AgentOptions
                 "--draw-port" => options with { DrawPort = ParseInt(Next(), 1, 65535, "--draw-port") },
                 "--fall-test" => options with { FallTest = ValidateFallTest(Next()) },
                 "--head-track" => options with { HeadTrack = true },
+                "--walk" => options with
+                {
+                    Walk = new WalkCommand(ParseUnit(Next(), "--walk forward"), ParseUnit(Next(), "--walk sideways"), ParseUnit(Next(), "--walk turn")),
+                },
                 _ => throw new ArgumentException($"Unknown option '{args[i]}'."),
             };
         }
@@ -95,6 +103,15 @@ public sealed record AgentOptions
         double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && double.IsFinite(v)
             ? v
             : throw new ArgumentException($"{name} must be a finite number (got '{text}').");
+
+    /// <summary>[-1, 1] の有限の実数（歩行の速度比）として解析する。</summary>
+    private static double ParseUnit(string text, string name)
+    {
+        var v = ParseFiniteDouble(text, name);
+        return v is >= -1.0 and <= 1.0
+            ? v
+            : throw new ArgumentException($"{name} must be in [-1, 1] (got '{text}').");
+    }
 
     /// <summary>ホスト名が空白のみでないことを検証する。</summary>
     private static string ValidateHost(string host, string name) =>
