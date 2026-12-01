@@ -21,8 +21,18 @@ public sealed record AgentOptions
 
     public double BeamRotation { get; init; }
 
+    /// <summary>Send RoboViz debug drawings (disable with <c>--no-draw</c>).</summary>
+    public bool Draw { get; init; } = true;
+
+    public string DrawHost { get; init; } = "127.0.0.1";
+
+    public int DrawPort { get; init; } = 32769;
+
+    /// <summary>Optional diagnostic fall direction (<c>front</c>/<c>back</c>/<c>left</c>/<c>right</c>).</summary>
+    public string? FallTest { get; init; }
+
     public const string Usage =
-        "Usage: Rcss3d.Agent [--host <host>] [--port <port>] [--team <name>] [--unum <1-11>] [--type <0-4>] [--beam <x> <y> <rot>]";
+        "Usage: Rcss3d.Agent [--host <host>] [--port <port>] [--team <name>] [--unum <1-11>] [--type <0-4>] [--beam <x> <y> <rot>] [--no-draw] [--draw-host <host>] [--draw-port <port>] [--fall-test <front|back|left|right>]";
 
     public static AgentOptions Parse(IReadOnlyList<string> args)
     {
@@ -38,6 +48,10 @@ public sealed record AgentOptions
                 "--unum" => options with { Unum = ParseInt(Next(), 1, 11, "--unum") },
                 "--type" => options with { RobotType = ParseInt(Next(), 0, 4, "--type") },
                 "--beam" => options with { BeamX = ParseBeamX(Next()), BeamY = ParseFiniteDouble(Next(), "--beam y"), BeamRotation = ParseFiniteDouble(Next(), "--beam rot") },
+                "--no-draw" => options with { Draw = false },
+                "--draw-host" => options with { DrawHost = ValidateHost(Next(), "--draw-host") },
+                "--draw-port" => options with { DrawPort = ParseInt(Next(), 1, 65535, "--draw-port") },
+                "--fall-test" => options with { FallTest = ValidateFallTest(Next()) },
                 _ => throw new ArgumentException($"Unknown option '{args[i]}'."),
             };
         }
@@ -62,8 +76,15 @@ public sealed record AgentOptions
             ? v
             : throw new ArgumentException($"{name} must be a finite number (got '{text}').");
 
+    private static string ValidateHost(string host, string name) =>
+        !string.IsNullOrWhiteSpace(host) ? host : throw new ArgumentException($"{name} must not be empty.");
+
     private static string ValidateTeam(string name) =>
         name.Length > 0 && name.All(c => c is > ' ' and <= '~' and not '(' and not ')')
             ? name
             : throw new ArgumentException("--team must be non-empty printable ASCII without spaces or parentheses.");
+
+    private static string ValidateFallTest(string dir) => dir is "front" or "back" or "left" or "right"
+        ? dir
+        : throw new ArgumentException("--fall-test must be one of: front, back, left, right.");
 }

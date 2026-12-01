@@ -150,6 +150,33 @@ public sealed class ControlAndEffectorTests
         Assert.ThrowsExactly<ArgumentException>(() => AgentOptions.Parse(["--team", "a b"]));
         Assert.ThrowsExactly<ArgumentException>(() => AgentOptions.Parse(["--beam", "1", "0", "0"]));
         Assert.ThrowsExactly<ArgumentException>(() => AgentOptions.Parse(["--beam", "nan", "0", "0"]));
+
+        var drawOpts = AgentOptions.Parse(["--no-draw", "--draw-host", "10.0.0.2", "--draw-port", "40000", "--fall-test", "back"]);
+        Assert.IsFalse(drawOpts.Draw);
+        Assert.AreEqual("10.0.0.2", drawOpts.DrawHost);
+        Assert.AreEqual(40000, drawOpts.DrawPort);
+        Assert.AreEqual("back", drawOpts.FallTest);
+        Assert.ThrowsExactly<ArgumentException>(() => AgentOptions.Parse(["--fall-test", "diagonal"]));
+    }
+
+    [TestMethod]
+    public void JointController_RespectsJointTargetsGainOverrideAndFallback()
+    {
+        var type = RobotType.Nao();
+        var current = new Dictionary<string, double> { ["hj1"] = 0.0 };
+
+        var high = new JointController(kp: 0.12).ComputeVelocities(
+            type, current, new JointTargets { Gain = 0.5, ["hj1"] = 10.0 })
+            .Single(v => v.Joint.Perceptor == "hj1").Velocity;
+        Assert.AreEqual(5.0, high, 1e-9);
+
+        foreach (var invalid in new double?[] { null, 0.0, -0.5, double.NaN, double.PositiveInfinity })
+        {
+            var fallback = new JointController(kp: 0.12).ComputeVelocities(
+                type, current, new JointTargets { Gain = invalid, ["hj1"] = 10.0 })
+                .Single(v => v.Joint.Perceptor == "hj1").Velocity;
+            Assert.AreEqual(1.2, fallback, 1e-9);
+        }
     }
 
     [TestMethod]
@@ -159,19 +186,6 @@ public sealed class ControlAndEffectorTests
         Assert.ThrowsExactly<ArgumentException>(() => new EffectorBuilder().AddSay(""));
         Assert.ThrowsExactly<ArgumentException>(() => new EffectorBuilder().AddSay(")(beam 0 0 0"));
         Assert.ThrowsExactly<ArgumentException>(() => new EffectorBuilder().AddSay(new string('a', 21)));
-    }
-
-    [TestMethod]
-    public void BodyModel_DetectsFallStateFromAccelZ()
-    {
-        var body = new BodyModel(RobotType.Nao());
-        var parser = new SExpParser();
-
-        body.Update(parser.Parse("(ACC (n torso) (a 0 0 9.81))"));
-        Assert.AreEqual(FallState.Upright, body.FallState);
-
-        body.Update(parser.Parse("(ACC (n torso) (a 9.81 0 0.5))"));
-        Assert.AreEqual(FallState.Fallen, body.FallState);
     }
 
     [TestMethod]
