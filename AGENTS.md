@@ -3,7 +3,6 @@
 ## Key References
 - `docs/architecture.md` — 6-layer agent architecture (Runtime / Communication / Model / Decision / Skill / Control).
 - `docs/specification.md` — RCSS3D communication protocol, joint specifications, state machines, and roadmap.
-- `third_party/` (gitignored) — Reference codebases (`FCPCodebase`, `magmaRelease`, `utaustinvilla3d`) for protocol details not fully covered in `docs/`.
 - Treat `docs/architecture.md` and `docs/specification.md` as the source of truth; if code diverges from them, treat it as a bug in the code.
 
 ## Commands
