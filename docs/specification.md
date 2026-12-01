@@ -1,7 +1,7 @@
 # RCSS3D エージェント共通仕様書（言語非依存）
 
-Python（`FCPCodebase`）・C++（`utaustinvilla3d`）・Java（`magmaRelease`）の 3 ベースコードに共通する、**RoboCup 3D Soccer Simulation（`rcssserver3d`）向けエージェントの外部仕様・機能一覧・状態遷移**をまとめたドキュメントです。  
-C#（.NET）をはじめ、任意の言語でゼロからエージェントを実装する際の基準仕様として利用します。
+**RoboCup 3D Soccer Simulation（`rcssserver3d`）向けエージェントの外部仕様・機能一覧・状態遷移**をまとめたドキュメントです。  
+本設計作成にあたり、[FCPCodebase](https://github.com/m-abr/FCPCodebase) (Python)、[utaustinvilla3d](https://github.com/LARG/utaustinvilla3d) (C++)、[magmaRelease](https://github.com/magmaOffenburg/magmaRelease) (Java)の 3 ベースコードに共通して見られる点を解析しました。
 
 内部のモジュール分割やクラス設計については [docs/architecture.md](./architecture.md) を参照してください。
 
