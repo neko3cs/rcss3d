@@ -10,10 +10,9 @@ using Rcss3d.Agent.Skill;
 
 namespace Rcss3d.Agent.Tests;
 
-[TestClass]
 public sealed class ControlAndEffectorTests
 {
-    [TestMethod]
+    [Fact]
     public void JointController_AppliesGainAndClampsVelocity()
     {
         var type = RobotType.Nao();
@@ -23,13 +22,13 @@ public sealed class ControlAndEffectorTests
         var velocities = new JointController().ComputeVelocities(type, current, targets)
             .ToDictionary(v => v.Joint.Perceptor, v => v.Velocity);
 
-        Assert.HasCount(22, velocities);
-        Assert.AreEqual(1.2, velocities["hj1"], 1e-9);
-        Assert.AreEqual(6.0, velocities["hj2"], 1e-9);
-        Assert.AreEqual(0.0, velocities["llj1"]);
+        velocities.Count.ShouldBe(22);
+        velocities["hj1"].ShouldBe(1.2, 1e-9);
+        velocities["hj2"].ShouldBe(6.0, 1e-9);
+        velocities["llj1"].ShouldBe(0.0);
     }
 
-    [TestMethod]
+    [Fact]
     public void JointController_ClampsTargetToInternalJointRange()
     {
         var type = RobotType.Nao();
@@ -37,29 +36,29 @@ public sealed class ControlAndEffectorTests
         var velocities = new JointController(kp: 0.01).ComputeVelocities(
             type, new Dictionary<string, double> { ["raj2"] = 0.0 }, new JointTargets { ["raj2"] = 200.0 });
 
-        Assert.AreEqual(0.95, velocities.Single(v => v.Joint.Perceptor == "raj2").Velocity, 1e-9);
+        velocities.Single(v => v.Joint.Perceptor == "raj2").Velocity.ShouldBe(0.95, 1e-9);
     }
 
-    [TestMethod]
+    [Fact]
     public void JointController_CommandsZeroForUnperceivedJoints()
     {
         var type = RobotType.Nao();
         var velocities = new JointController().ComputeVelocities(
             type, new Dictionary<string, double>(), new JointTargets { ["hj1"] = 45.0 });
 
-        Assert.AreEqual(0.0, velocities.Single(v => v.Joint.Perceptor == "hj1").Velocity, 1e-9);
+        velocities.Single(v => v.Joint.Perceptor == "hj1").Velocity.ShouldBe(0.0, 1e-9);
     }
 
-    [TestMethod]
+    [Fact]
     public void RobotType_Type4HasToeJointsAndRejectsOutOfRange()
     {
-        Assert.AreEqual(22, RobotType.Nao(0).JointCount);
-        Assert.AreEqual(24, RobotType.Nao(4).JointCount);
-        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => RobotType.Nao(5));
-        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => RobotType.Nao(-1));
+        RobotType.Nao(0).JointCount.ShouldBe(22);
+        RobotType.Nao(4).JointCount.ShouldBe(24);
+        Should.Throw<ArgumentOutOfRangeException>(() => RobotType.Nao(5));
+        Should.Throw<ArgumentOutOfRangeException>(() => RobotType.Nao(-1));
     }
 
-    [TestMethod]
+    [Fact]
     public void EffectorBuilder_FlipsSymmetricJointsAndEndsWithSyn()
     {
         var type = RobotType.Nao();
@@ -69,18 +68,18 @@ public sealed class ControlAndEffectorTests
             .AddJointVelocity(type.FindJoint("raj4")!, 1.5)
             .Build();
 
-        Assert.AreEqual("(beam -2 0 0)(lae4 -1.5)(rae4 1.5)(syn)", message);
+        message.ShouldBe("(beam -2 0 0)(lae4 -1.5)(rae4 1.5)(syn)");
     }
 
-    [TestMethod]
+    [Fact]
     public void Handshake_MessagesMatchProtocol()
     {
-        Assert.AreEqual("(scene rsg/agent/nao/nao.rsg)", EffectorBuilder.Scene(null));
-        Assert.AreEqual("(scene rsg/agent/nao/nao_hetero.rsg 3)", EffectorBuilder.Scene(3));
-        Assert.AreEqual("(init (unum 2)(teamname WaveDemo))", EffectorBuilder.Init(2, "WaveDemo"));
+        EffectorBuilder.Scene(null).ShouldBe("(scene rsg/agent/nao/nao.rsg)");
+        EffectorBuilder.Scene(3).ShouldBe("(scene rsg/agent/nao/nao_hetero.rsg 3)");
+        EffectorBuilder.Init(2, "WaveDemo").ShouldBe("(init (unum 2)(teamname WaveDemo))");
     }
 
-    [TestMethod]
+    [Fact]
     public void EffectorBuilder_SanitizesNonFiniteInputs()
     {
         var type = RobotType.Nao();
@@ -90,10 +89,10 @@ public sealed class ControlAndEffectorTests
             .AddJointVelocity(type.FindJoint("hj2")!, double.PositiveInfinity)
             .Build();
 
-        Assert.AreEqual("(beam 0 0 0)(he1 0)(he2 0)(syn)", message);
+        message.ShouldBe("(beam 0 0 0)(he1 0)(he2 0)(syn)");
     }
 
-    [TestMethod]
+    [Fact]
     public void AgentRuntime_WarnsWhenTeamSideRemainsUnknown()
     {
         using var log = new StringWriter();
@@ -105,24 +104,24 @@ public sealed class ControlAndEffectorTests
             runtime.StepOnce(frameWithoutSide);
         }
 
-        StringAssert.Contains(log.ToString(), "Warning: team side is still Unknown");
+        log.ToString().ShouldContain("Warning: team side is still Unknown", Case.Sensitive);
     }
 
-    [TestMethod]
+    [Fact]
     public void WaveSkill_ProducesExpectedServerTargets()
     {
         const double t = 0.7;
         var targets = new WaveSkill().Execute(TestWorld(t), new BodyModel(RobotType.Nao()));
 
         // Convert symmetry-flipped joints back to server convention for verification.
-        Assert.AreEqual(-45.0 - 25.0 * Math.Sin(3.0 * t), JointSymmetry.Apply("raj2", targets["raj2"]), 1e-9);
-        Assert.AreEqual(-45.0 + 35.0 * Math.Cos(4.0 * t), JointSymmetry.Apply("laj4", targets["laj4"]), 1e-9);
-        Assert.AreEqual(45.0 - 35.0 * Math.Cos(4.0 * t), JointSymmetry.Apply("raj4", targets["raj4"]), 1e-9);
-        Assert.AreEqual(45.0 * Math.Sin(2.0 * t), targets["hj1"], 1e-9);
-        Assert.HasCount(22, targets);
+        JointSymmetry.Apply("raj2", targets["raj2"]).ShouldBe(-45.0 - 25.0 * Math.Sin(3.0 * t), 1e-9);
+        JointSymmetry.Apply("laj4", targets["laj4"]).ShouldBe(-45.0 + 35.0 * Math.Cos(4.0 * t), 1e-9);
+        JointSymmetry.Apply("raj4", targets["raj4"]).ShouldBe(45.0 - 35.0 * Math.Cos(4.0 * t), 1e-9);
+        targets["hj1"].ShouldBe(45.0 * Math.Sin(2.0 * t), 1e-9);
+        targets.Count.ShouldBe(22);
     }
 
-    [TestMethod]
+    [Fact]
     public void AgentRuntime_BeamsOncePerBeamablePlayMode()
     {
         var runtime = new AgentRuntime(new AgentOptions(), new WaveDecisionMaker(), TextWriter.Null);
@@ -131,35 +130,35 @@ public sealed class ControlAndEffectorTests
         var first = runtime.StepOnce(beforeKickOff);
         var second = runtime.StepOnce(beforeKickOff);
 
-        StringAssert.StartsWith(first, "(beam -2 0 0)(he1 ");
-        Assert.DoesNotContain("beam", second);
-        StringAssert.EndsWith(second, "(syn)");
-        Assert.AreEqual(2, runtime.Cycles);
+        first.ShouldStartWith("(beam -2 0 0)(he1 ", Case.Sensitive);
+        second.ShouldNotContain("beam", Case.Sensitive);
+        second.ShouldEndWith("(syn)", Case.Sensitive);
+        runtime.Cycles.ShouldBe(2);
     }
 
-    [TestMethod]
+    [Fact]
     public void AgentOptions_ParsesArguments()
     {
         var o = AgentOptions.Parse(["--host", "10.0.0.1", "--port", "3101", "--team", "Neko", "--unum", "7", "--type", "4", "--beam", "-5", "1.5", "90"]);
 
-        Assert.AreEqual(new AgentOptions
+        o.ShouldBe(new AgentOptions
         {
             Host = "10.0.0.1", Port = 3101, TeamName = "Neko", Unum = 7, RobotType = 4, BeamX = -5, BeamY = 1.5, BeamRotation = 90,
-        }, o);
-        Assert.ThrowsExactly<ArgumentException>(() => AgentOptions.Parse(["--unum", "12"]));
-        Assert.ThrowsExactly<ArgumentException>(() => AgentOptions.Parse(["--team", "a b"]));
-        Assert.ThrowsExactly<ArgumentException>(() => AgentOptions.Parse(["--beam", "1", "0", "0"]));
-        Assert.ThrowsExactly<ArgumentException>(() => AgentOptions.Parse(["--beam", "nan", "0", "0"]));
+        });
+        Should.Throw<ArgumentException>(() => AgentOptions.Parse(["--unum", "12"])).ShouldBeOfType<ArgumentException>();
+        Should.Throw<ArgumentException>(() => AgentOptions.Parse(["--team", "a b"])).ShouldBeOfType<ArgumentException>();
+        Should.Throw<ArgumentException>(() => AgentOptions.Parse(["--beam", "1", "0", "0"])).ShouldBeOfType<ArgumentException>();
+        Should.Throw<ArgumentException>(() => AgentOptions.Parse(["--beam", "nan", "0", "0"])).ShouldBeOfType<ArgumentException>();
 
         var drawOpts = AgentOptions.Parse(["--no-draw", "--draw-host", "10.0.0.2", "--draw-port", "40000", "--fall-test", "back"]);
-        Assert.IsFalse(drawOpts.Draw);
-        Assert.AreEqual("10.0.0.2", drawOpts.DrawHost);
-        Assert.AreEqual(40000, drawOpts.DrawPort);
-        Assert.AreEqual("back", drawOpts.FallTest);
-        Assert.ThrowsExactly<ArgumentException>(() => AgentOptions.Parse(["--fall-test", "diagonal"]));
+        drawOpts.Draw.ShouldBeFalse();
+        drawOpts.DrawHost.ShouldBe("10.0.0.2");
+        drawOpts.DrawPort.ShouldBe(40000);
+        drawOpts.FallTest.ShouldBe("back");
+        Should.Throw<ArgumentException>(() => AgentOptions.Parse(["--fall-test", "diagonal"])).ShouldBeOfType<ArgumentException>();
     }
 
-    [TestMethod]
+    [Fact]
     public void JointController_RespectsJointTargetsGainOverrideAndFallback()
     {
         var type = RobotType.Nao();
@@ -168,27 +167,27 @@ public sealed class ControlAndEffectorTests
         var high = new JointController(kp: 0.12).ComputeVelocities(
             type, current, new JointTargets { Gain = 0.5, ["hj1"] = 10.0 })
             .Single(v => v.Joint.Perceptor == "hj1").Velocity;
-        Assert.AreEqual(5.0, high, 1e-9);
+        high.ShouldBe(5.0, 1e-9);
 
         foreach (var invalid in new double?[] { null, 0.0, -0.5, double.NaN, double.PositiveInfinity })
         {
             var fallback = new JointController(kp: 0.12).ComputeVelocities(
                 type, current, new JointTargets { Gain = invalid, ["hj1"] = 10.0 })
                 .Single(v => v.Joint.Perceptor == "hj1").Velocity;
-            Assert.AreEqual(1.2, fallback, 1e-9);
+            fallback.ShouldBe(1.2, 1e-9);
         }
     }
 
-    [TestMethod]
+    [Fact]
     public void EffectorBuilder_ValidatesSayMessage()
     {
-        Assert.AreEqual("(say hello)(syn)", new EffectorBuilder().AddSay("hello").Build());
-        Assert.ThrowsExactly<ArgumentException>(() => new EffectorBuilder().AddSay(""));
-        Assert.ThrowsExactly<ArgumentException>(() => new EffectorBuilder().AddSay(")(beam 0 0 0"));
-        Assert.ThrowsExactly<ArgumentException>(() => new EffectorBuilder().AddSay(new string('a', 21)));
+        new EffectorBuilder().AddSay("hello").Build().ShouldBe("(say hello)(syn)");
+        Should.Throw<ArgumentException>(() => new EffectorBuilder().AddSay("")).ShouldBeOfType<ArgumentException>();
+        Should.Throw<ArgumentException>(() => new EffectorBuilder().AddSay(")(beam 0 0 0")).ShouldBeOfType<ArgumentException>();
+        Should.Throw<ArgumentException>(() => new EffectorBuilder().AddSay(new string('a', 21))).ShouldBeOfType<ArgumentException>();
     }
 
-    [TestMethod]
+    [Fact]
     public void SkillExecutor_HoldsNonInterruptibleSkillAndResetsOnSwitch()
     {
         var executor = new SkillExecutor();
@@ -198,19 +197,19 @@ public sealed class ControlAndEffectorTests
         var next = new StubSkill("Next", interruptible: true);
 
         executor.Execute(locked, world, body);
-        Assert.AreEqual(1, locked.ResetCount);
+        locked.ResetCount.ShouldBe(1);
 
         executor.Execute(next, world, body);
-        Assert.AreSame(locked, executor.Current);
-        Assert.AreEqual(0, next.ResetCount);
+        executor.Current.ShouldBeSameAs(locked);
+        next.ResetCount.ShouldBe(0);
 
         locked.Finished = true;
         executor.Execute(next, world, body);
-        Assert.AreSame(next, executor.Current);
-        Assert.AreEqual(1, next.ResetCount);
+        executor.Current.ShouldBeSameAs(next);
+        next.ResetCount.ShouldBe(1);
     }
 
-    [TestMethod]
+    [Fact]
     public void AgentRuntime_RebeamsOnPlayModeChangeAndWhenFallen()
     {
         var runtime = new AgentRuntime(new AgentOptions(), new WaveDecisionMaker(), TextWriter.Null);
@@ -218,44 +217,45 @@ public sealed class ControlAndEffectorTests
         const string beforeKickOffFallen = "(time (now 0.02))(GS (t 0) (pm BeforeKickOff))(ACC (n torso) (a 9.8 0 0.5))";
         const string goalLeft = "(time (now 0.02))(GS (t 10) (pm Goal_Left))(ACC (n torso) (a 0 0 9.81))";
 
-        StringAssert.StartsWith(runtime.StepOnce(beforeKickOffUpright), "(beam ");
-        Assert.DoesNotContain("beam", runtime.StepOnce(beforeKickOffFallen)); // within cooldown
+        runtime.StepOnce(beforeKickOffUpright).ShouldStartWith("(beam ", Case.Sensitive);
+        runtime.StepOnce(beforeKickOffFallen).ShouldNotContain("beam", Case.Sensitive); // within cooldown
 
         for (var i = 0; i < 48; i++)
         {
-            Assert.DoesNotContain("beam", runtime.StepOnce(beforeKickOffFallen));
+            runtime.StepOnce(beforeKickOffFallen).ShouldNotContain("beam", Case.Sensitive);
         }
-        StringAssert.StartsWith(runtime.StepOnce(beforeKickOffFallen), "(beam "); // cycle 50 cooldown elapsed
+        runtime.StepOnce(beforeKickOffFallen).ShouldStartWith("(beam ", Case.Sensitive); // cycle 50 cooldown elapsed
 
-        StringAssert.StartsWith(runtime.StepOnce(goalLeft), "(beam "); // play mode changed
+        runtime.StepOnce(goalLeft).ShouldStartWith("(beam ", Case.Sensitive); // play mode changed
     }
 
-    [TestMethod]
+    [Fact]
     public async Task ServerClient_RoundTripsFramesAndRejectsOversizedHeader()
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
 
         await using var client = new ServerClient();
-        var acceptTask = listener.AcceptTcpClientAsync();
-        await client.ConnectAsync("127.0.0.1", port, CancellationToken.None);
+        var acceptTask = listener.AcceptTcpClientAsync(cancellationToken);
+        await client.ConnectAsync("127.0.0.1", port, cancellationToken);
         using var server = await acceptTask;
         await using var serverStream = server.GetStream();
 
-        await client.SendFrameAsync("(syn)", CancellationToken.None);
+        await client.SendFrameAsync("(syn)", cancellationToken);
         var header = new byte[4];
-        await serverStream.ReadExactlyAsync(header);
-        Assert.AreEqual(5, BinaryPrimitives.ReadInt32BigEndian(header));
+        await serverStream.ReadExactlyAsync(header, cancellationToken);
+        BinaryPrimitives.ReadInt32BigEndian(header).ShouldBe(5);
         var payload = new byte[5];
-        await serverStream.ReadExactlyAsync(payload);
-        Assert.AreEqual("(syn)", System.Text.Encoding.ASCII.GetString(payload));
+        await serverStream.ReadExactlyAsync(payload, cancellationToken);
+        System.Text.Encoding.ASCII.GetString(payload).ShouldBe("(syn)");
 
         var oversized = new byte[4];
         BinaryPrimitives.WriteInt32BigEndian(oversized, ServerClient.MaxFrameBytes + 1);
-        await serverStream.WriteAsync(oversized);
+        await serverStream.WriteAsync(oversized, cancellationToken);
 
-        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => client.ReceiveFrameAsync(CancellationToken.None));
+        await Should.ThrowAsync<InvalidDataException>(() => client.ReceiveFrameAsync(cancellationToken));
     }
 
     private sealed class StubSkill(string name, bool interruptible) : ISkill

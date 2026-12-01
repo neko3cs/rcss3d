@@ -9,7 +9,6 @@ using Rcss3d.Agent.Runtime;
 
 namespace Rcss3d.Agent.Tests;
 
-[TestClass]
 public sealed class RoboVizDrawerTests
 {
     private static readonly RgbColor Red = RgbColor.Red;
@@ -37,60 +36,56 @@ public sealed class RoboVizDrawerTests
         return [.. result];
     }
 
-    [TestMethod]
-    [DataRow(1.5f, "1.5000")]
-    [DataRow(-1.5f, "-1.500")]
-    [DataRow(0f, "0.0000")]
-    [DataRow(12.3456789f, "12.345")]
-    [DataRow(-14.99f, "-14.99")]
+    [Theory]
+    [InlineData(1.5f, "1.5000")]
+    [InlineData(-1.5f, "-1.500")]
+    [InlineData(0f, "0.0000")]
+    [InlineData(12.3456789f, "12.345")]
+    [InlineData(-14.99f, "-14.99")]
     public void FormatFloat_MatchesSprintfSixCharacters(float value, string expected) =>
-        Assert.AreEqual(expected, RoboVizPackets.FormatFloat(value));
+        RoboVizPackets.FormatFloat(value).ShouldBe(expected);
 
-    [TestMethod]
+    [Fact]
     public void BufferSwap_IsTwoZeroBytesAndSetName() =>
-        CollectionAssert.AreEqual(Bytes(0, 0, "l_2_status", 0), RoboVizPackets.BufferSwap("l_2_status"));
+        RoboVizPackets.BufferSwap("l_2_status").ShouldBe(Bytes(0, 0, "l_2_status", 0));
 
-    [TestMethod]
+    [Fact]
     public void Point_EncodesPositionSizeColorAndSet() =>
-        CollectionAssert.AreEqual(
-            Bytes(1, 2, "1.0000", "-2.000", "0.5000", "3.0000", 0xFF, 0, 0, "s", 0),
-            RoboVizPackets.Point("s", new Vector3(1f, -2f, 0.5f), 3f, Red));
+        RoboVizPackets.Point("s", new Vector3(1f, -2f, 0.5f), 3f, Red)
+            .ShouldBe(Bytes(1, 2, "1.0000", "-2.000", "0.5000", "3.0000", 0xFF, 0, 0, "s", 0));
 
-    [TestMethod]
+    [Fact]
     public void Line_EncodesBothEndsThicknessColorAndSet() =>
-        CollectionAssert.AreEqual(
-            Bytes(1, 1, "0.0000", "0.0000", "0.0000", "1.0000", "2.0000", "3.0000", "2.0000", 0, 0xFF, 0, "s", 0),
-            RoboVizPackets.Line("s", Vector3.Zero, new Vector3(1f, 2f, 3f), 2f, RgbColor.Green));
+        RoboVizPackets.Line("s", Vector3.Zero, new Vector3(1f, 2f, 3f), 2f, RgbColor.Green)
+            .ShouldBe(Bytes(1, 1, "0.0000", "0.0000", "0.0000", "1.0000", "2.0000", "3.0000", "2.0000", 0, 0xFF, 0, "s", 0));
 
-    [TestMethod]
+    [Fact]
     public void Circle_EncodesCenterRadiusThicknessColorAndSet() =>
-        CollectionAssert.AreEqual(
-            Bytes(1, 0, "-2.000", "0.0000", "0.3000", "2.0000", 0, 0, 0xFF, "s", 0),
-            RoboVizPackets.Circle("s", new Vector2(-2f, 0f), 0.3f, 2f, RgbColor.Blue));
+        RoboVizPackets.Circle("s", new Vector2(-2f, 0f), 0.3f, 2f, RgbColor.Blue)
+            .ShouldBe(Bytes(1, 0, "-2.000", "0.0000", "0.3000", "2.0000", 0, 0, 0xFF, "s", 0));
 
-    [TestMethod]
+    [Fact]
     public void Annotation_EncodesPositionColorTextAndSet() =>
-        CollectionAssert.AreEqual(
-            Bytes(2, 0, "1.0000", "2.0000", "0.6000", 0xFF, 0, 0, "Hi", 0, "s", 0),
-            RoboVizPackets.Annotation("s", new Vector3(1f, 2f, 0.6f), "Hi", Red));
+        RoboVizPackets.Annotation("s", new Vector3(1f, 2f, 0.6f), "Hi", Red)
+            .ShouldBe(Bytes(2, 0, "1.0000", "2.0000", "0.6000", 0xFF, 0, 0, "Hi", 0, "s", 0));
 
-    [TestMethod]
+    [Fact]
     public void AgentAnnotation_EncodesTeamAgentByte()
     {
-        CollectionAssert.AreEqual(Bytes(2, 1, 4, 0xFF, 0, 0, "Wave", 0), RoboVizPackets.AgentAnnotation(TeamSide.Left, 5, "Wave", Red));
-        CollectionAssert.AreEqual(Bytes(2, 1, 137, 0xFF, 0, 0, "x", 0), RoboVizPackets.AgentAnnotation(TeamSide.Right, 10, "x", Red));
-        CollectionAssert.AreEqual(Bytes(2, 2, 0), RoboVizPackets.AgentAnnotation(TeamSide.Left, 1, null, Red));
-        Assert.ThrowsExactly<ArgumentException>(() => RoboVizPackets.AgentAnnotation(TeamSide.Unknown, 1, "x", Red));
+        RoboVizPackets.AgentAnnotation(TeamSide.Left, 5, "Wave", Red).ShouldBe(Bytes(2, 1, 4, 0xFF, 0, 0, "Wave", 0));
+        RoboVizPackets.AgentAnnotation(TeamSide.Right, 10, "x", Red).ShouldBe(Bytes(2, 1, 137, 0xFF, 0, 0, "x", 0));
+        RoboVizPackets.AgentAnnotation(TeamSide.Left, 1, null, Red).ShouldBe(Bytes(2, 2, 0));
+        Should.Throw<ArgumentException>(() => RoboVizPackets.AgentAnnotation(TeamSide.Unknown, 1, "x", Red)).ShouldBeOfType<ArgumentException>();
     }
 
-    [TestMethod]
+    [Fact]
     public void PlayerSetPrefix_AvoidsPrefixCollisionForTwoDigitNumbers()
     {
-        Assert.AreEqual("l_5_", RoboVizDrawer.PlayerSetPrefix(TeamSide.Left, 5));
-        Assert.AreEqual("r-10_", RoboVizDrawer.PlayerSetPrefix(TeamSide.Right, 10));
+        RoboVizDrawer.PlayerSetPrefix(TeamSide.Left, 5).ShouldBe("l_5_");
+        RoboVizDrawer.PlayerSetPrefix(TeamSide.Right, 10).ShouldBe("r-10_");
     }
 
-    [TestMethod]
+    [Fact]
     public async Task RoboVizDrawer_SendsPacketsOverUdp()
     {
         using var receiver = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
@@ -103,11 +98,11 @@ public sealed class RoboVizDrawerTests
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var point = await receiver.ReceiveAsync(cts.Token);
         var swap = await receiver.ReceiveAsync(cts.Token);
-        CollectionAssert.AreEqual(RoboVizPackets.Point("s", new Vector3(1f, -2f, 0.5f), 3f, Red), point.Buffer);
-        CollectionAssert.AreEqual(Bytes(0, 0, "s", 0), swap.Buffer);
+        point.Buffer.ShouldBe(RoboVizPackets.Point("s", new Vector3(1f, -2f, 0.5f), 3f, Red));
+        swap.Buffer.ShouldBe(Bytes(0, 0, "s", 0));
     }
 
-    [TestMethod]
+    [Fact]
     public void RoboVizDrawer_SwallowsSendErrorsAndInvalidValues()
     {
         // Bind and release a port so nothing listens there: sends may trigger ICMP port-unreachable errors.
@@ -124,27 +119,26 @@ public sealed class RoboVizDrawerTests
             drawer.SwapBuffers("s");
         }
         drawer.DrawPoint("s", new Vector3(float.NaN, 0f, 0f), 1f, Red);
-        Assert.IsGreaterThanOrEqualTo(1L, drawer.DroppedPackets);
+        drawer.DroppedPackets.ShouldBeGreaterThanOrEqualTo(1L);
 
         drawer.Dispose();
         drawer.SwapBuffers("s"); // no-op after dispose
     }
 
-    [TestMethod]
+    [Fact]
     public void AgentRuntime_DrawsStatusAndSwapsPlayerBufferOnceSideIsKnown()
     {
         var drawer = new RecordingDrawer();
         var runtime = new AgentRuntime(new AgentOptions { Unum = 10 }, new WaveDecisionMaker(), TextWriter.Null, drawer);
 
         runtime.StepOnce("(time (now 0.02))(GS (t 0) (pm PlayOn))");
-        Assert.IsEmpty(drawer.Calls); // side unknown
+        drawer.Calls.ShouldBeEmpty(); // side unknown
 
         runtime.StepOnce("(time (now 0.04))(GS (unum 10) (team right) (t 0) (pm PlayOn))(ACC (n torso) (a 0 0 9.81))");
         runtime.StepOnce("(time (now 0.06))(GS (t 0) (pm PlayOn))(ACC (n torso) (a 0 0 9.81))");
 
-        CollectionAssert.AreEqual(
-            new[]
-            {
+        drawer.Calls.ShouldBe(
+            [
                 "agent Right 10 Wave Unknown",
                 "circle r-10_status <2, -0>",
                 "annotation r-10_status",
@@ -152,8 +146,7 @@ public sealed class RoboVizDrawerTests
                 "circle r-10_status <2, -0>",
                 "annotation r-10_status",
                 "swap r-10_status",
-            },
-            drawer.Calls);
+            ]);
     }
 
     private sealed class RecordingDrawer : IRoboVizDrawer
