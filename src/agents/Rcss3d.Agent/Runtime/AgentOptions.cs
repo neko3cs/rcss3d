@@ -8,7 +8,7 @@ public sealed record AgentOptions
 
     public int Port { get; init; } = 3100;
 
-    public string TeamName { get; init; } = "WaveDemo";
+    public string TeamName { get; init; } = "FC-neko3cs";
 
     public int Unum { get; init; } = 2;
 
