@@ -37,7 +37,7 @@ public sealed record AgentOptions
                 "--team" => options with { TeamName = ValidateTeam(Next()) },
                 "--unum" => options with { Unum = ParseInt(Next(), 1, 11, "--unum") },
                 "--type" => options with { RobotType = ParseInt(Next(), 0, 4, "--type") },
-                "--beam" => options with { BeamX = ParseDouble(Next()), BeamY = ParseDouble(Next()), BeamRotation = ParseDouble(Next()) },
+                "--beam" => options with { BeamX = ParseBeamX(Next()), BeamY = ParseFiniteDouble(Next(), "--beam y"), BeamRotation = ParseFiniteDouble(Next(), "--beam rot") },
                 _ => throw new ArgumentException($"Unknown option '{args[i]}'."),
             };
         }
@@ -49,10 +49,18 @@ public sealed record AgentOptions
             ? v
             : throw new ArgumentException($"{name} must be an integer in [{min}, {max}].");
 
-    private static double ParseDouble(string text) =>
-        double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v)
+    private static double ParseBeamX(string text)
+    {
+        var x = ParseFiniteDouble(text, "--beam x");
+        return x <= 0.0
+            ? x
+            : throw new ArgumentException("--beam x must be <= 0 (own half only).");
+    }
+
+    private static double ParseFiniteDouble(string text, string name) =>
+        double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && double.IsFinite(v)
             ? v
-            : throw new ArgumentException($"'{text}' is not a number.");
+            : throw new ArgumentException($"{name} must be a finite number (got '{text}').");
 
     private static string ValidateTeam(string name) =>
         name.Length > 0 && name.All(c => c is > ' ' and <= '~' and not '(' and not ')')

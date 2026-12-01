@@ -23,9 +23,9 @@ public sealed class JointController(double kp = 0.12, double maxVelocity = 6.0)
         foreach (var joint in type.Joints)
         {
             var velocity = 0.0;
-            if (targets.TryGetValue(joint.Perceptor, out var target))
+            if (targets.TryGetValue(joint.Perceptor, out var target)
+                && currentAngles.TryGetValue(joint.Perceptor, out var current))
             {
-                var current = currentAngles.GetValueOrDefault(joint.Perceptor);
                 velocity = Math.Clamp(Kp * (joint.Clamp(target) - current), -MaxVelocity, MaxVelocity);
             }
             result.Add((joint, velocity));

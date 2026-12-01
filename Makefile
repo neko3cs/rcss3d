@@ -2,9 +2,9 @@
 
 COMPOSE := docker compose -f src/server/compose.yaml
 ROBOVIZ_BIN := /Applications/RoboViz.app/Contents/MacOS/launcher
-DOTNET_ROOT := /opt/homebrew/opt/dotnet/libexec
-DOTNET_BIN := /opt/homebrew/bin/dotnet
-DOTNET := DOTNET_ROOT=$(DOTNET_ROOT) $(DOTNET_BIN)
+AGENT_DOTNET_ROOT ?= /opt/homebrew/opt/dotnet/libexec
+AGENT_DOTNET_BIN ?= /opt/homebrew/bin/dotnet
+DOTNET := DOTNET_ROOT=$(AGENT_DOTNET_ROOT) $(AGENT_DOTNET_BIN)
 AGENT_SLN := src/agents/Rcss3d.Agents.slnx
 AGENT_PROJ := src/agents/Rcss3d.Agent
 
