@@ -10,6 +10,7 @@ namespace Rcss3d.Agent.Tests.Drawing;
 /// <summary>RoboViz 描画クライアント（F-15）: UDP で描画パケットを送り、失敗しても制御ループを止めない。</summary>
 public static class RoboVizDrawerTests
 {
+    /// <summary>描画テストで使用する代表色（赤）。</summary>
     private static readonly RgbColor Red = RgbColor.Red;
 
     public class 選手ごとの描画セット名を生成する

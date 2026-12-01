@@ -5,6 +5,7 @@ using Rcss3d.Agent.Drawing;
 using Rcss3d.Agent.Model;
 using Rcss3d.Agent.Runtime;
 
+// エントリポイント: 引数解析 → シグナル登録 → AgentRuntime 実行。終了コードは 0=正常, 1=接続エラー, 2=引数エラー。
 AgentOptions options;
 try
 {
@@ -18,6 +19,7 @@ catch (ArgumentException ex)
 }
 
 using var cts = new CancellationTokenSource();
+// SIGINT/SIGTERM でプロセス即時終了を抑止し、キャンセル経由で制御ループを正常停止させる。
 void Stop(PosixSignalContext context)
 {
     context.Cancel = true;
@@ -46,6 +48,7 @@ catch (Exception ex) when (ex is SocketException or EndOfStreamException or IOEx
     return 1;
 }
 
+// RoboViz 描画器を生成する。描画無効時やソケット生成失敗時は何もしない NullRoboVizDrawer にフォールバックする。
 static IRoboVizDrawer CreateDrawer(AgentOptions options, TextWriter log)
 {
     if (!options.Draw)
