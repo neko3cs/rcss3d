@@ -1,4 +1,4 @@
-.PHONY: help server stop roboviz wave demo-agent agent agent-build agent-test
+.PHONY: help server stop roboviz demo-agent agent agent-build agent-test
 
 COMPOSE := docker compose -f src/server/compose.yaml
 ROBOVIZ_BIN := /Applications/RoboViz.app/Contents/MacOS/launcher
@@ -19,9 +19,6 @@ stop: ## rcssserver3d (Docker Compose) を停止・削除
 
 roboviz: ## RoboViz (/Applications/RoboViz.app) を起動
 	$(ROBOVIZ_BIN) --serverPort=3200
-
-wave: ## 簡易手振りデモエージェントを起動
-	python3 src/agents/wave_agent.py
 
 demo-agent: ## SimSpark 同梱の最小デモエージェント (rcssagent3d) を起動
 	$(COMPOSE) --profile demo run --rm demo-agent
