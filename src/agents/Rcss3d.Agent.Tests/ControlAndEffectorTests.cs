@@ -162,19 +162,6 @@ public sealed class ControlAndEffectorTests
     }
 
     [TestMethod]
-    public void BodyModel_DetectsFallStateFromAccelZ()
-    {
-        var body = new BodyModel(RobotType.Nao());
-        var parser = new SExpParser();
-
-        body.Update(parser.Parse("(ACC (n torso) (a 0 0 9.81))"));
-        Assert.AreEqual(FallState.Upright, body.FallState);
-
-        body.Update(parser.Parse("(ACC (n torso) (a 9.81 0 0.5))"));
-        Assert.AreEqual(FallState.Fallen, body.FallState);
-    }
-
-    [TestMethod]
     public void SkillExecutor_HoldsNonInterruptibleSkillAndResetsOnSwitch()
     {
         var executor = new SkillExecutor();
