@@ -9,7 +9,11 @@ using Rcss3d.Agent.Skill;
 
 namespace Rcss3d.Agent.Runtime;
 
-/// <summary>Sense → Think → Act ループ。受信 1 フレームにつき必ず 1 フレームを送信する。</summary>
+/// <summary>
+/// Sense → Think → Act ループ。受信 1 フレームにつき必ず 1 フレームを送信する。
+/// サッカーモード（<see cref="AgentOptions.Soccer"/>）では自分の時分割枠でチーム内通信の <c>say</c>（F-14）を付け、
+/// FatProxy モード（<see cref="AgentOptions.FatProxy"/>）では関節速度の代わりに <c>proxy</c> 指令（F-18）を送る。
+/// </summary>
 /// <param name="options">起動オプション。</param>
 /// <param name="decisionMaker">毎サイクルのスキル選択器。</param>
 /// <param name="log">ログ出力先。</param>
@@ -27,6 +31,9 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
 
     /// <summary>転倒時に再 beam するまでの最小間隔（サイクル。50 Hz で 1 s）。</summary>
     private const int FallRebeamCooldownCycles = 50;
+
+    /// <summary>FatProxy のキックの仰角（deg、FCP <c>fat_proxy_kick</c> と同じ）。</summary>
+    internal const double ProxyKickElevationDeg = 20.0;
 
     /// <summary>受信フレームのパーサ。</summary>
     private readonly SExpParser _parser = new();
@@ -64,11 +71,17 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
     /// <summary>前サイクルのスキル（遷移ログ用）。</summary>
     private ISkill? _lastSkill;
 
+    /// <summary>FatProxy モードで今サイクルに選ばれたスキル（スキル実行器を使わないため別に保持する）。</summary>
+    private ISkill? _proxySkill;
+
     /// <summary>前サイクルの転倒状態（遷移ログ用）。</summary>
     private FallState _lastFallState;
 
     /// <summary>処理済みサイクル数。</summary>
     public long Cycles { get; private set; }
+
+    /// <summary>今サイクルに実行中のスキル（FatProxy モードでは意思決定器が選んだスキル）。</summary>
+    private ISkill? CurrentSkill => options.FatProxy ? _proxySkill : _executor.Current;
 
     /// <summary>サーバーへ接続・スポーンし、キャンセルされるまで制御ループを回す。</summary>
     public async Task RunAsync(CancellationToken cancellationToken)
@@ -118,11 +131,20 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
         }
 
         var skill = decisionMaker.SelectSkill(_world, _body);
-        var targets = OverlayHead(_executor.Execute(skill, _world, _body));
-        foreach (var (joint, velocity) in _controller.ComputeVelocities(_body.Type, _body.CurrentAngles, targets))
+        if (options.FatProxy)
         {
-            _effectors.AddJointVelocity(joint, velocity);
+            _proxySkill = skill;
+            AddProxyCommand(skill);
         }
+        else
+        {
+            var targets = OverlayHead(_executor.Execute(skill, _world, _body));
+            foreach (var (joint, velocity) in _controller.ComputeVelocities(_body.Type, _body.CurrentAngles, targets))
+            {
+                _effectors.AddJointVelocity(joint, velocity);
+            }
+        }
+        AddTeamSay();
         LogTransitions();
         Draw();
 
@@ -138,7 +160,7 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
         else if (Cycles % StatusIntervalCycles == 0)
         {
             log.WriteLine(FormattableString.Invariant(
-                $"cycle={Cycles} t={_world.ServerTime:F2}s pm={_world.PlayMode} side={_world.Side} fall={_body.FallState} skill={_executor.Current?.Name}{FormatPoseAndBall()}"));
+                $"cycle={Cycles} t={_world.ServerTime:F2}s pm={_world.PlayMode} side={_world.Side} fall={_body.FallState} skill={CurrentSkill?.Name}{FormatPoseAndBall()}"));
         }
         Cycles++;
         return _effectors.Build();
@@ -165,8 +187,52 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
         {
             var cmd = soccer.Walk.TargetCommand;
             text += FormattableString.Invariant($" state={soccer.State} cmd=({cmd.Forward:F2},{cmd.Sideways:F2},{cmd.Turn:F2})");
+            if (soccer.CurrentRole is { } role)
+            {
+                text += $" role={role.ToLabel()}";
+            }
         }
         return text;
+    }
+
+    /// <summary>
+    /// FatProxy（F-18）の指令を追加する。意思決定器がキックを選んでいれば胴体基準のキック方向で <c>(proxy kick ...)</c>、
+    /// 歩行スキルなら歩行指令を <c>(proxy dash ...)</c>（前後・左右は百分率、旋回は最大 <see cref="EffectorBuilder.ProxyMaxTurnDeg"/> deg）に変換し、
+    /// それ以外（待機・起き上がり等）は停止の <c>(proxy dash 0 0 0)</c> を送る。
+    /// </summary>
+    private void AddProxyCommand(ISkill skill)
+    {
+        if (decisionMaker is IKickIntent { KickDirectionDeg: { } kickDirection } && _world.SelfPose.HasEstimate)
+        {
+            _effectors.AddProxyKick(EffectorBuilder.ProxyMaxKickPower, kickDirection - _world.SelfPose.YawDeg, ProxyKickElevationDeg);
+        }
+        else if (skill is WalkSkill walk)
+        {
+            var cmd = walk.TargetCommand;
+            _effectors.AddProxyDash(
+                cmd.Forward * EffectorBuilder.ProxyMaxDash,
+                cmd.Sideways * EffectorBuilder.ProxyMaxDash,
+                cmd.Turn * EffectorBuilder.ProxyMaxTurnDeg);
+        }
+        else
+        {
+            _effectors.AddProxyDash(0.0, 0.0, 0.0);
+        }
+    }
+
+    /// <summary>
+    /// サッカーモードで自分の時分割枠（<see cref="TeamComm.IsSendSlot"/>、サーバー時刻基準）のときだけ、自己位置・転倒・ボールを
+    /// エンコードした <c>say</c> を追加する（F-14）。自己位置が未推定なら送らない。
+    /// </summary>
+    private void AddTeamSay()
+    {
+        var unum = _world.Unum ?? options.Unum;
+        if (!options.Soccer || !TeamComm.IsSendSlot(_world.ServerTime, unum)
+            || TeamComm.CreateMessage(_world, _body, unum) is not { } message)
+        {
+            return;
+        }
+        _effectors.AddSay(TeamComm.Encode(message));
     }
 
     /// <summary>
@@ -199,17 +265,19 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
             log.WriteLine(FormattableString.Invariant($"t={_world.ServerTime:F2}s fall: {_lastFallState} -> {_body.FallState}"));
             _lastFallState = _body.FallState;
         }
-        if (!ReferenceEquals(_executor.Current, _lastSkill))
+        var current = CurrentSkill;
+        if (!ReferenceEquals(current, _lastSkill))
         {
-            log.WriteLine(FormattableString.Invariant($"t={_world.ServerTime:F2}s skill: {_lastSkill?.Name ?? "-"} -> {_executor.Current?.Name}"));
-            _lastSkill = _executor.Current;
+            log.WriteLine(FormattableString.Invariant($"t={_world.ServerTime:F2}s skill: {_lastSkill?.Name ?? "-"} -> {current?.Name}"));
+            _lastSkill = current;
         }
     }
 
     /// <summary>
     /// エージェント状態を RoboViz に描画する（F-15）: 頭上注釈と、自己位置の円・向き・状態ラベル、見えているボールと視線、
-    /// 他選手（味方はシアン・相手は赤の点）、意思決定器が公開する目標地点と経路（<see cref="IPathDebugInfo"/>）を描いて
-    /// バッファを切り替える。自己位置が未推定なら beam 位置に描く。
+    /// 味方から聞いたボール（マゼンタの点）、他選手（味方はシアン・相手は赤の点）、意思決定器が公開する目標地点と経路・
+    /// 役割ラベルとフォーメーション目標（マゼンタの円、<see cref="IPathDebugInfo"/>）を描いてバッファを切り替える。
+    /// 自己位置が未推定なら beam 位置に描く。
     /// セット名と絶対座標への反転にチームサイドが必要なため、サイド確定までは描画しない。
     /// </summary>
     private void Draw()
@@ -220,11 +288,13 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
             return;
         }
         var unum = _world.Unum ?? options.Unum;
-        var skillName = _executor.Current?.Name ?? "-";
+        var skillName = CurrentSkill?.Name ?? "-";
         var fall = _body.FallState;
         var color = fall.IsFallen ? RgbColor.Red : fall == FallState.Upright ? RgbColor.Green : RgbColor.Yellow;
+        var debug = decisionMaker as IPathDebugInfo;
+        var roleLabel = debug?.CurrentRole is { } role ? role.ToLabel() + " " : string.Empty;
 
-        var annotation = $"{skillName} {fall}";
+        var annotation = $"{roleLabel}{skillName} {fall}";
         if (annotation != _lastAgentAnnotation || Cycles % 50 == 0)
         {
             _drawer.DrawAgentAnnotation(side, unum, annotation, color);
@@ -243,18 +313,26 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
             _drawer.DrawCircle(set, self, 0.3f, 2.0f, color);
             _drawer.DrawLine(set, new Vector3(self, 0.0f), new Vector3(self + heading, 0.0f), 2.0f, color);
             _drawer.DrawAnnotation(set, new Vector3(self, 0.6f), FormattableString.Invariant(
-                $"#{unum} {skillName} {fall} t={_world.ServerTime:F1} conf={pose.Confidence:F2}"), color);
+                $"#{unum} {roleLabel}{skillName} {fall} t={_world.ServerTime:F1} conf={pose.Confidence:F2}"), color);
             if (_world.IsBallFresh && _world.Ball.FieldPosition is { } ball)
             {
                 var ballAbs = new Vector3(ball.X * mirror, ball.Y * mirror, ball.Z);
                 _drawer.DrawPoint(set, ballAbs, 8.0f, RgbColor.Orange);
                 _drawer.DrawLine(set, new Vector3(self, pose.Position.Z), ballAbs, 1.0f, RgbColor.Yellow);
             }
+            else if (_world.IsBallFromTeam && _world.TeamBallPosition is { } teamBall)
+            {
+                _drawer.DrawPoint(set, new Vector3(teamBall * mirror, 0.0f), 8.0f, RgbColor.Magenta);
+            }
             foreach (var player in _world.OtherPlayers)
             {
                 _drawer.DrawPoint(set, new Vector3(player.Position2D * mirror, 0.0f), 8.0f, player.IsTeammate ? RgbColor.Cyan : RgbColor.Red);
             }
-            if (decisionMaker is IPathDebugInfo { CurrentTarget: { } target } path)
+            if (debug is { FormationTarget: { } formation })
+            {
+                _drawer.DrawCircle(set, formation * mirror, 0.25f, 2.0f, RgbColor.Magenta);
+            }
+            if (debug is { CurrentTarget: { } target } path)
             {
                 var targetAbs = target * mirror;
                 var waypointAbs = (path.CurrentWaypoint ?? target) * mirror;

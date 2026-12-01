@@ -221,4 +221,77 @@ public static class SoccerDecisionMakerTests
             decision.State.ShouldBe(SoccerState.Approaching);
         }
     }
+
+    public class チーム戦術とロール分担で行動を切り替える
+    {
+        [Fact]
+        public void ボールにより近い味方がいれば自分はPositioningになりフォーメーション目標へ移動する()
+        {
+            var body = UprightBodyWithHead();
+            var world = new WorldModel(teamName: "FC-neko3cs");
+            world.Update(Parse("(time (now 10))(GS (unum 2) (team left) (t 100) (pm PlayOn))"), body);
+            world.ResetPose(-6.0, 2.0, 0.0, 0.4);
+            // 味方 #3 が (-1, 0) でボール (0, 0) を共有。自分は (-6, 2) なのでチェイサーは #3 になる。
+            var encoded = TeamComm.Encode(new TeamMessage(3, new Vector2(-1f, 0f), false, Vector2.Zero));
+            world.Update(Parse($"(time (now 10.02))(hear FC-neko3cs 10.02 0 {encoded})"), body);
+
+            var decision = new SoccerDecisionMaker(RobotType.Nao(), unum: 2);
+            decision.SelectSkill(world, body).ShouldBeSameAs(decision.Walk);
+
+            decision.State.ShouldBe(SoccerState.Positioning);
+            decision.CurrentRole.ShouldNotBeNull();
+            decision.CurrentRole.ShouldNotBe(TeamRole.Chaser);
+            decision.FormationTarget.ShouldNotBeNull();
+            decision.CurrentTarget.ShouldBe(decision.FormationTarget);
+        }
+
+        [Fact]
+        public void シュート進路が相手に塞がれていて前方にフリーな味方がいればパス先を選ぶ()
+        {
+            var body = UprightBodyWithHead();
+            var world = new WorldModel(teamName: "FC-neko3cs");
+            world.Update(Parse("(time (now 10))(GS (unum 2) (team left) (t 100) (pm PlayOn))"), body);
+            world.ResetPose(-2.0, 0.0, 0.0, 0.4);
+            // ボール (0, 0) の正面 2 m に相手 (2, 0) が立ち、前方 (3, 3) に直立中の味方 #9 がいる。
+            var oppInCamera = new Vector3(4f, 0f, -0.16f); // 自機 (-2, 0) から (2, 0) は前方 4 m
+            var pol = PolarCoord.FromCartesian(oppInCamera);
+            var see = string.Create(CultureInfo.InvariantCulture, $"(See (P (team Enemy) (id 5) (head (pol {pol.Distance} {pol.HorizontalDeg} {pol.VerticalDeg}))))");
+            var mateMsg = TeamComm.Encode(new TeamMessage(9, new Vector2(3f, 3f), false, Vector2.Zero));
+            world.Update(Parse($"(time (now 10.02)){see}(hear FC-neko3cs 10.02 45 {mateMsg})"), body);
+
+            var (target, isPass) = SoccerDecisionMaker.SelectKickTarget(world, Vector2.Zero, 2);
+
+            isPass.ShouldBeTrue();
+            target.X.ShouldBe(3f, 0.02f);
+            target.Y.ShouldBe(3f, 0.02f);
+        }
+
+        [Fact]
+        public void 転がるボールに対して移動先を予測した迎撃点を返す()
+        {
+            var ball = new BallState
+            {
+                IsKnown = true,
+                EstimatedPosition = Vector2.Zero,
+                Velocity = new Vector2(2f, 0f),
+            };
+
+            var intercept = SoccerDecisionMaker.InterceptPoint(new Vector2(-2f, 0f), ball, Vector2.Zero);
+
+            intercept.X.ShouldBeGreaterThan(0.5f);
+            intercept.Y.ShouldBe(0f, 1e-4f);
+        }
+
+        [Fact]
+        public void キック選択時にIKickIntentでキック方向を公開する()
+        {
+            var body = UprightBodyWithHead();
+            var decision = new SoccerDecisionMaker(RobotType.Nao());
+            var offset = SoccerDecisionMaker.KickBallOffset;
+
+            decision.SelectSkill(Scene(body, (-2, 0, 0), new Vector3(offset.X, offset.Y, -0.36f)), body).ShouldBeSameAs(decision.Kick);
+
+            decision.KickDirectionDeg.ShouldNotBeNull().ShouldBe(0.0, 1.0);
+        }
+    }
 }

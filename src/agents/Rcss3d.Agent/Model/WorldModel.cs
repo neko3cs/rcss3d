@@ -4,8 +4,9 @@ using Rcss3d.Agent.Communication;
 namespace Rcss3d.Agent.Model;
 
 /// <summary>
-/// 意思決定層とスキル層が共有する世界状態。時刻・試合状態に加え、自己位置（F-07）・ボール状態（F-06）・
-/// 他選手の位置（F-16 の障害物）を保持する。位置はすべて自チーム基準のフィールド座標（自陣ゴールが −x）。
+/// 意思決定層とスキル層が共有する世界状態。時刻・試合状態に加え、自己位置（F-07）・ボール状態と軌道予測（F-06・F-08）・
+/// 他選手の位置（F-16 の障害物）・味方の発話で共有された位置／転倒状態／ボール位置（F-14）を保持する。
+/// 位置はすべて自チーム基準のフィールド座標（自陣ゴールが −x）。
 /// </summary>
 /// <param name="localizer">自己位置推定器。<c>null</c> なら <see cref="LandmarkLocalizer"/>。</param>
 /// <param name="teamName">自チーム名（他選手の敵味方判定に使う）。<c>null</c> なら全員を相手とみなす。</param>
@@ -23,11 +24,23 @@ public sealed class WorldModel(ILocalizer? localizer = null, string? teamName = 
     /// <summary>この時間（s）を超えて未観測の他選手は失効させる。</summary>
     public const double PlayerTimeoutSeconds = 3.0;
 
+    /// <summary>
+    /// 味方から聞いたボール位置をこの時間（s）以内なら有効とみなす。発話の時分割（22 サイクル = 0.44 s）で
+    /// 同じ味方から 2 回程度届く長さ。
+    /// </summary>
+    public const double TeamBallFreshSeconds = 1.0;
+
     /// <summary>自己位置推定器。</summary>
     private readonly ILocalizer _localizer = localizer ?? new LandmarkLocalizer();
 
     /// <summary>観測済みで失効していない他選手。</summary>
     private readonly List<PlayerState> _otherPlayers = [];
+
+    /// <summary>ボール軌道予測器（F-08）。</summary>
+    private readonly BallPredictor _ballPredictor = new();
+
+    /// <summary>このサイクルの視覚で観測した味方の背番号（聴覚より視覚の位置を優先するため）。</summary>
+    private readonly HashSet<int> _teammatesSeenThisCycle = [];
 
     /// <summary>自己位置を最後に更新（予測・推定・リセット）したサーバー時刻（s）。</summary>
     private double? _lastPoseTime;
@@ -65,6 +78,31 @@ public sealed class WorldModel(ILocalizer? localizer = null, string? teamName = 
     /// <summary>自チーム名（<c>null</c> なら未設定）。</summary>
     public string? TeamName { get; } = teamName;
 
+    /// <summary>味方の発話で最後に共有されたボール位置（m）。未受信なら <c>null</c>。</summary>
+    public Vector2? TeamBallPosition { get; private set; }
+
+    /// <summary><see cref="TeamBallPosition"/> を受信したサーバー時刻（s）。未受信なら <c>null</c>。</summary>
+    public double? TeamBallTime { get; private set; }
+
+    /// <summary><see cref="TeamBallPosition"/> を共有した味方の背番号。未受信なら <c>null</c>。</summary>
+    public int? TeamBallSender { get; private set; }
+
+    /// <summary>味方から聞いたボール位置が <see cref="TeamBallFreshSeconds"/> 以内に受信したものか。</summary>
+    public bool IsTeamBallFresh => TeamBallPosition is not null && TeamBallTime is { } t && ServerTime - t <= TeamBallFreshSeconds;
+
+    /// <summary>
+    /// 意思決定に使うボールの水平位置（m）。自分の視覚が新しければ現在時刻へ補間した位置、
+    /// 古い・未観測なら味方から聞いた新しいボール位置、どちらも無ければ <c>null</c>。
+    /// </summary>
+    public Vector2? BallPositionEstimate =>
+        IsOwnBallUsable ? Ball.EstimatedPosition : IsTeamBallFresh ? TeamBallPosition : null;
+
+    /// <summary><see cref="BallPositionEstimate"/> が味方から聞いた位置か（自分の視覚が古い・未観測で、味方の情報が新しい）。</summary>
+    public bool IsBallFromTeam => !IsOwnBallUsable && IsTeamBallFresh;
+
+    /// <summary>自分の視覚によるボール推定が新しく、フィールド座標を持つか。</summary>
+    private bool IsOwnBallUsable => IsBallFresh && Ball.EstimatedPosition is not null;
+
     /// <summary>観測済みで失効していない他選手（味方・相手の両方。自機自身の観測は含まない）。</summary>
     public IReadOnlyList<PlayerState> OtherPlayers => _otherPlayers;
 
@@ -93,7 +131,16 @@ public sealed class WorldModel(ILocalizer? localizer = null, string? teamName = 
         if (perception.GameState is { } gs)
         {
             GameTime = gs.GameTime ?? GameTime;
+            var previousMode = PlayMode;
             PlayMode = gs.PlayMode ?? PlayMode;
+            if (PlayMode != previousMode)
+            {
+                // キックオフ・セットプレーではボールが再配置されるため、軌道と味方から聞いた位置を捨てる。
+                _ballPredictor.Reset();
+                TeamBallPosition = null;
+                TeamBallTime = null;
+                TeamBallSender = null;
+            }
             Side = gs.Side ?? Side;
             Unum = gs.Unum ?? Unum;
             ScoreLeft = gs.ScoreLeft ?? ScoreLeft;
@@ -107,6 +154,7 @@ public sealed class WorldModel(ILocalizer? localizer = null, string? teamName = 
         UpdateSelfPose(perception.VisionObjects, body);
         UpdateBall(perception.VisionObjects, body);
         UpdatePlayers(perception.VisionObjects, body);
+        UpdateFromTeam(perception.HeardMessages);
     }
 
     /// <summary>
@@ -121,6 +169,7 @@ public sealed class WorldModel(ILocalizer? localizer = null, string? teamName = 
     {
         SelfPose = new Pose3D(new Vector3((float)x, (float)y, (float)z), Pose3D.NormalizeDeg(yawDeg), true, confidence);
         _lastPoseTime = ServerTime;
+        _ballPredictor.Reset(); // 以前のボール観測は古い自己位置で変換したものなので軌道を引き継がない
     }
 
     /// <summary>ジャイロで予測し、視覚があればランドマークで補正する。</summary>
@@ -136,7 +185,10 @@ public sealed class WorldModel(ILocalizer? localizer = null, string? teamName = 
         _lastPoseTime = ServerTime;
     }
 
-    /// <summary>ボールの観測を各座標系へ変換して記録し、未観測なら信頼度を減衰・失効させる。</summary>
+    /// <summary>
+    /// ボールの観測を各座標系へ変換して記録し、フィールド座標が得られれば軌道予測器（F-08）へ渡す。
+    /// 未観測なら信頼度を減衰・失効させ、視覚の無いサイクルは予測器で現在時刻の位置と速度を補間する。
+    /// </summary>
     private void UpdateBall(VisionObservation? vision, BodyModel body)
     {
         if (vision?.Ball is { } polar)
@@ -144,15 +196,26 @@ public sealed class WorldModel(ILocalizer? localizer = null, string? teamName = 
             var camera = polar.ToCartesian();
             var torso = Vector3.Transform(camera, body.CameraToTorso);
             var level = Vector3.Transform(torso, body.TorsoToLevel);
+            Vector3? field = SelfPose.HasEstimate ? SelfPose.LevelToField(level) : null;
+            if (field is { } f)
+            {
+                _ballPredictor.AddObservation(ServerTime, new Vector2(f.X, f.Y));
+            }
+            else
+            {
+                _ballPredictor.Reset();
+            }
             Ball = new BallState
             {
                 IsKnown = true,
                 IsVisible = true,
                 CameraPosition = camera,
                 TorsoPosition = torso,
-                FieldPosition = SelfPose.HasEstimate ? SelfPose.LevelToField(level) : null,
+                FieldPosition = field,
                 LastSeenTime = ServerTime,
                 Confidence = 1.0,
+                Velocity = _ballPredictor.VelocityAt(ServerTime),
+                EstimatedPosition = _ballPredictor.PredictAt(ServerTime),
             };
             return;
         }
@@ -160,13 +223,19 @@ public sealed class WorldModel(ILocalizer? localizer = null, string? teamName = 
         {
             return;
         }
-        Ball = age > BallTimeoutSeconds
-            ? Ball with { IsKnown = false, IsVisible = false, Confidence = 0.0 }
-            : Ball with
-            {
-                IsVisible = Ball.IsVisible && vision is null,
-                Confidence = Math.Exp(-Math.Max(0.0, age) / BallConfidenceTimeConstant), // 時刻の巻き戻りで 1 を超えないように
-            };
+        if (age > BallTimeoutSeconds)
+        {
+            _ballPredictor.Reset();
+            Ball = Ball with { IsKnown = false, IsVisible = false, Confidence = 0.0, Velocity = Vector2.Zero, EstimatedPosition = null };
+            return;
+        }
+        Ball = Ball with
+        {
+            IsVisible = Ball.IsVisible && vision is null,
+            Confidence = Math.Exp(-Math.Max(0.0, age) / BallConfidenceTimeConstant), // 時刻の巻き戻りで 1 を超えないように
+            Velocity = _ballPredictor.VelocityAt(ServerTime),
+            EstimatedPosition = _ballPredictor.PredictAt(ServerTime),
+        };
     }
 
     /// <summary>
@@ -178,6 +247,7 @@ public sealed class WorldModel(ILocalizer? localizer = null, string? teamName = 
     private void UpdatePlayers(VisionObservation? vision, BodyModel body)
     {
         _otherPlayers.RemoveAll(p => ServerTime - p.LastSeenTime > PlayerTimeoutSeconds);
+        _teammatesSeenThisCycle.Clear();
         if (vision is null || !SelfPose.HasEstimate)
         {
             return;
@@ -197,13 +267,62 @@ public sealed class WorldModel(ILocalizer? localizer = null, string? teamName = 
                 ServerTime,
                 TeamName is not null && seen.Team == TeamName);
             var index = seen.Id is null ? -1 : _otherPlayers.FindIndex(p => p.Team == seen.Team && p.Id == seen.Id);
+            if (state.IsTeammate && seen.Id is { } id)
+            {
+                _teammatesSeenThisCycle.Add(id);
+            }
             if (index >= 0)
             {
-                _otherPlayers[index] = state;
+                // 視覚では分からない転倒状態と発話の受信時刻は、聴覚で得た値を引き継ぐ。
+                var previous = _otherPlayers[index];
+                _otherPlayers[index] = state with { IsFallen = previous.IsFallen, LastHeardTime = previous.LastHeardTime };
             }
             else
             {
                 _otherPlayers.Add(state);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 味方の発話（F-14）を反映する。自チーム名と一致し、自分の発話（<c>self</c>）でなく、デコードでき、自分の背番号でない
+    /// メッセージだけを使い、相手チームの発話は捨てる。味方の位置・転倒状態・受信時刻を更新し（このサイクルに視覚で見えた味方は
+    /// 視覚の位置を優先）、ボール位置があれば <see cref="TeamBallPosition"/> に記録する。自チーム名が未設定なら何もしない。
+    /// </summary>
+    private void UpdateFromTeam(IReadOnlyList<HeardMessage> messages)
+    {
+        if (TeamName is null)
+        {
+            return;
+        }
+        foreach (var heard in messages)
+        {
+            if (heard.Direction is null || heard.Team != TeamName || TeamComm.Decode(heard.Message) is not { } message || message.Unum == Unum)
+            {
+                continue;
+            }
+            var index = _otherPlayers.FindIndex(p => p.IsTeammate && p.Id == message.Unum);
+            if (index >= 0 && _teammatesSeenThisCycle.Contains(message.Unum))
+            {
+                _otherPlayers[index] = _otherPlayers[index] with { IsFallen = message.IsFallen, LastHeardTime = ServerTime };
+            }
+            else
+            {
+                var state = new PlayerState(TeamName, message.Unum, new Vector3(message.Position, 0f), ServerTime, true, message.IsFallen, ServerTime);
+                if (index >= 0)
+                {
+                    _otherPlayers[index] = state;
+                }
+                else
+                {
+                    _otherPlayers.Add(state);
+                }
+            }
+            if (message.Ball is { } ball)
+            {
+                TeamBallPosition = ball;
+                TeamBallTime = ServerTime;
+                TeamBallSender = message.Unum;
             }
         }
     }
