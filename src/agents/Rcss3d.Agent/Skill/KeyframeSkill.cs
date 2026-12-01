@@ -40,10 +40,10 @@ public sealed class KeyframeSkill : ISkill
     public const double StepTime = 0.02;
 
     /// <summary>
-    /// Default tracking gain ((rad/s)/deg). 0.87 would close the error in one step (FCP direct control); 0.35 keeps
-    /// the loop well damped against the one-cycle perception delay while still following 20 ms slots closely.
+    /// Default tracking gain ((rad/s)/deg). FCP direct control uses ~0.87 (1 step); 0.70 delivers the
+    /// momentum FCP get-up keyframes expect while staying damped.
     /// </summary>
-    public const double DefaultGain = 0.35;
+    public const double DefaultGain = 0.70;
 
     private readonly IReadOnlyList<KeyframeSlot> _slots;
     private readonly double? _gain;
