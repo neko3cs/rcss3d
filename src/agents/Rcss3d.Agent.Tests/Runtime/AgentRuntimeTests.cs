@@ -116,23 +116,32 @@ public static class AgentRuntimeTests
         }
     }
 
+    /// <summary>呼び出された描画コマンドを文字列履歴として記録するテスト用ドロワー。</summary>
     private sealed class RecordingDrawer : IRoboVizDrawer
     {
+        /// <summary>記録された描画呼び出しの履歴。</summary>
         public List<string> Calls { get; } = [];
 
+        /// <inheritdoc />
         public void DrawPoint(string set, Vector3 position, float size, RgbColor color) => Calls.Add($"point {set}");
 
+        /// <inheritdoc />
         public void DrawLine(string set, Vector3 from, Vector3 to, float thickness, RgbColor color) => Calls.Add($"line {set}");
 
+        /// <inheritdoc />
         public void DrawCircle(string set, Vector2 center, float radius, float thickness, RgbColor color) =>
             Calls.Add($"circle {set} {center.ToString("0", CultureInfo.InvariantCulture)}");
 
+        /// <inheritdoc />
         public void DrawAnnotation(string set, Vector3 position, string text, RgbColor color) => Calls.Add($"annotation {set}");
 
+        /// <inheritdoc />
         public void DrawAgentAnnotation(TeamSide side, int unum, string? text, RgbColor color) => Calls.Add($"agent {side} {unum} {text}");
 
+        /// <inheritdoc />
         public void SwapBuffers(string set) => Calls.Add($"swap {set}");
 
+        /// <inheritdoc />
         public void Dispose()
         {
         }

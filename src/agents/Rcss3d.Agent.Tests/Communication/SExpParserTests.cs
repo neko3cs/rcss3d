@@ -5,6 +5,7 @@ namespace Rcss3d.Agent.Tests.Communication;
 /// <summary>S 式パーサ（F-02）: 受信フレームを <see cref="Perception"/> に変換する。</summary>
 public static class SExpParserTests
 {
+    /// <summary>全主要パーセプタ（time / GS / GYR / ACC / HJ / See / FRP / hear / 未知タグ）を含む検証用フレーム。</summary>
     private const string Frame =
         "(time (now 12.34))(GS (unum 2) (team left) (t 0.00) (pm BeforeKickOff))"
         + "(GYR (n torso) (rt 0.01 -0.02 0.03))(ACC (n torso) (a 0.00 0.10 9.81))"
