@@ -88,6 +88,42 @@ public static class AgentRuntimeTests
         }
     }
 
+    public class 定期ステータスログに自己位置とボール位置を出力する
+    {
+        /// <summary>状態ログが出る 250 サイクル目まで同じフレームを処理し、ログを返す。</summary>
+        private static string RunUntilStatus(string frame)
+        {
+            using var log = new StringWriter();
+            var runtime = new AgentRuntime(new AgentOptions { Draw = false }, new WaveDecisionMaker(), log);
+            for (var i = 0; i <= 250; i++)
+            {
+                runtime.StepOnce(frame);
+            }
+            return log.ToString();
+        }
+
+        [Fact]
+        public void 自己位置が推定済みならposをボールが新しければballを追記する()
+        {
+            // beam で自己位置が (-2, 0, 0) にリセットされ、毎サイクル正面 1 m にボールが見える。
+            var log = RunUntilStatus("(time (now 1.00))(GS (team left) (t 0) (pm BeforeKickOff))(See (B (pol 1 0 0)))");
+
+            log.ShouldContain("cycle=250 ", Case.Sensitive);
+            log.ShouldContain(" pos=(-2.00,0.00,0)", Case.Sensitive);
+            log.ShouldContain(" ball=(", Case.Sensitive);
+        }
+
+        [Fact]
+        public void 自己位置もボールも無ければ追記しない()
+        {
+            var log = RunUntilStatus("(time (now 1.00))(GS (team left) (t 0) (pm PlayOn))");
+
+            log.ShouldContain("cycle=250 ", Case.Sensitive);
+            log.ShouldNotContain("pos=", Case.Sensitive);
+            log.ShouldNotContain("ball=", Case.Sensitive);
+        }
+    }
+
     public class RoboVizへエージェント状態を描画する
     {
         [Fact]
