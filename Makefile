@@ -1,4 +1,4 @@
-.PHONY: help server stop roboviz demo-agent agent agent-build agent-test team match-11v11
+.PHONY: help server server-fast stop roboviz demo-agent agent agent-build agent-test tools-test monitor-smoke team match-11v11
 
 AGENT_SLN := src/agents/Rcss3d.Agents.slnx
 AGENT_PROJ := src/agents/Rcss3d.Agent
@@ -24,6 +24,8 @@ else
 endif
 
 COMPOSE := $(DOCKER) compose -f src/server/compose.yaml
+COMPOSE_FAST := $(COMPOSE) -f src/server/compose.fast.yaml
+TOOLS_PROJ := src/tools
 
 help: ## コマンド一覧を表示
 ifeq ($(OS),Windows_NT)
@@ -34,6 +36,9 @@ endif
 
 server: ## rcssserver3d (Docker Compose) を起動
 	$(COMPOSE) up
+
+server-fast: ## rcssserver3d を学習・高速モード（同期・非リアルタイム）で起動
+	$(COMPOSE_FAST) up
 
 stop: ## rcssserver3d (Docker Compose) を停止・削除
 	$(COMPOSE) down
@@ -52,6 +57,12 @@ agent-build: ## .NET 11 エージェントをビルド
 
 agent-test: ## .NET 11 エージェントのテストを実行
 	cd src/agents && $(DOTNET) test
+
+tools-test: ## Python ツール (src/tools) の単体テストを実行
+	uv run --project $(TOOLS_PROJ) pytest $(TOOLS_PROJ)
+
+monitor-smoke: ## モニターポート 3200 の疎通確認（要サーバー起動、SMOKE_ARGS で引数指定）
+	uv run --project $(TOOLS_PROJ) python $(TOOLS_PROJ)/monitor/monitor_smoke.py $(SMOKE_ARGS)
 
 team: agent-build ## 1 チーム分（既定 11 体）の .NET 11 エージェントを起動
 	$(LAUNCH_TEAM) --team "$(TEAM)" --players "$(PLAYERS)" $(AGENT_ARGS)

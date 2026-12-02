@@ -1,0 +1,8 @@
+# 学習・高速評価用オーバーライド。compose.yaml に重ねて使う。
+#   docker compose -f src/server/compose.yaml -f src/server/compose.fast.yaml up
+# サービス名・コンテナ名は compose.yaml と同一のため、make stop でそのまま停止できる。
+# rcssserver3d は位置引数のスクリプトを置換として扱わないため、既定スクリプトを差し替える。
+services:
+  rcssserver3d:
+    volumes:
+      - ./rcssserver3d-fast.rb:/usr/local/share/rcssserver3d/rcssserver3d.rb:ro
