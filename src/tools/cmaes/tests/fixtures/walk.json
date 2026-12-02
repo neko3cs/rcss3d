@@ -1,0 +1,21 @@
+{
+  "stanceAnkleZ": -0.29100000000000004,
+  "footXOffset": -0.009999999999999998,
+  "footYOffset": 0.06325,
+  "footPitchDeg": 0,
+  "stepPeriod": 0.3,
+  "stepHeight": 0.03,
+  "swayAmplitude": 0.025,
+  "maxStepX": 0.04,
+  "maxStepY": 0.03,
+  "maxTurnDeg": 20,
+  "commandRampPerStep": 0.2,
+  "startupDuration": 0.6,
+  "gaitRampSteps": 2,
+  "armPitchDeg": -80,
+  "armRollDeg": 15,
+  "armYawDeg": 90,
+  "elbowDeg": 15,
+  "armSwingDeg": 15,
+  "gain": 0.4
+}

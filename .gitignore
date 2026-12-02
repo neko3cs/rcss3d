@@ -12,6 +12,9 @@ RoboViz/
 logs/
 screenshots/
 
+# CMA-ES optimization outputs
+runs/
+
 # Python
 .venv/
 __pycache__/

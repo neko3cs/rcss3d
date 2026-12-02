@@ -28,58 +28,65 @@ public static class GetUpMotions
 
     /// <summary>うつ伏せから起き上がるスロット列を返す。</summary>
     /// <param name="robotType">NAO 異種タイプ（0〜4）。</param>
-    public static IReadOnlyList<KeyframeSlot> GetUpFront(int robotType) =>
-        ComposeGetUp(SelectByType(robotType, FrontType0, FrontType1, FrontType2, FrontType3, FrontType4));
+    /// <param name="parameters">起き上がりのパラメータ。<c>null</c> なら既定値。</param>
+    public static IReadOnlyList<KeyframeSlot> GetUpFront(int robotType, GetUpParameters? parameters = null) =>
+        ComposeGetUp(SelectByType(robotType, FrontType0, FrontType1, FrontType2, FrontType3, FrontType4), parameters ?? new GetUpParameters());
 
     /// <summary>仰向けから起き上がるスロット列を返す。</summary>
     /// <param name="robotType">NAO 異種タイプ（0〜4）。</param>
-    public static IReadOnlyList<KeyframeSlot> GetUpBack(int robotType) =>
-        ComposeGetUp(SelectByType(robotType, BackType0, BackType1, BackType2, BackType3, BackType4));
+    /// <param name="parameters">起き上がりのパラメータ。<c>null</c> なら既定値。</param>
+    public static IReadOnlyList<KeyframeSlot> GetUpBack(int robotType, GetUpParameters? parameters = null) =>
+        ComposeGetUp(SelectByType(robotType, BackType0, BackType1, BackType2, BackType3, BackType4), parameters ?? new GetUpParameters());
 
     /// <summary>
     /// 横倒しからうつ伏せ／仰向けへ転がるスロット列を返す（FCP <c>Flip.xml</c>）。その後は姿勢を再判定し
     /// <see cref="GetUpFront"/> / <see cref="GetUpBack"/> に引き継ぐ。
     /// </summary>
-    public static IReadOnlyList<KeyframeSlot> Flip() =>
-        ComposeFlip(
-        [
-            new KeyframeSlot(0.30, new Dictionary<string, double> { ["laj1"] = -120, ["raj1"] = -120 }),
-            new KeyframeSlot(0.30, new Dictionary<string, double> { ["laj2"] = 80, ["raj2"] = 80 }),
-        ]);
+    /// <param name="parameters">起き上がりのパラメータ。<c>null</c> なら既定値。</param>
+    public static IReadOnlyList<KeyframeSlot> Flip(GetUpParameters? parameters = null)
+    {
+        var p = parameters ?? new GetUpParameters();
+        return ComposeFlip(
+            [
+                new KeyframeSlot(0.30 * p.MotionTimeScale, new Dictionary<string, double> { ["laj1"] = -120, ["raj1"] = -120 }),
+                new KeyframeSlot(0.30 * p.MotionTimeScale, new Dictionary<string, double> { ["laj2"] = 80, ["raj2"] = 80 }),
+            ],
+            p);
+    }
 
     /// <summary>Zero 姿勢への移行・安定待ち、本体モーション、直立までの立ち上がりを連結する。</summary>
-    private static KeyframeSlot[] ComposeGetUp(IReadOnlyList<KeyframeSlot> motion)
+    private static KeyframeSlot[] ComposeGetUp(IReadOnlyList<KeyframeSlot> motion, GetUpParameters p)
     {
         // FCP の起き上がりは深いしゃがみで終わるため、重心を前へ移して（腕を前・足首を屈曲）
         // 2 段階の中間姿勢を経て滑らかに直立へ戻す。
         var crouchForward = new Dictionary<string, double>(ZeroPose)
         {
-            ["llj3"] = 55.0, ["rlj3"] = 55.0,
-            ["llj4"] = -90.0, ["rlj4"] = -90.0,
-            ["llj5"] = 48.0, ["rlj5"] = 48.0,
-            ["laj1"] = 60.0, ["raj1"] = 60.0,
+            ["llj3"] = p.CrouchHipPitchDeg, ["rlj3"] = p.CrouchHipPitchDeg,
+            ["llj4"] = p.CrouchKneeDeg, ["rlj4"] = p.CrouchKneeDeg,
+            ["llj5"] = p.CrouchAnklePitchDeg, ["rlj5"] = p.CrouchAnklePitchDeg,
+            ["laj1"] = p.CrouchArmPitchDeg, ["raj1"] = p.CrouchArmPitchDeg,
         };
         var midStand = new Dictionary<string, double>(ZeroPose)
         {
-            ["llj3"] = 20.0, ["rlj3"] = 20.0,
-            ["llj4"] = -35.0, ["rlj4"] = -35.0,
-            ["llj5"] = 20.0, ["rlj5"] = 20.0,
-            ["laj1"] = 20.0, ["raj1"] = 20.0,
+            ["llj3"] = p.MidHipPitchDeg, ["rlj3"] = p.MidHipPitchDeg,
+            ["llj4"] = p.MidKneeDeg, ["rlj4"] = p.MidKneeDeg,
+            ["llj5"] = p.MidAnklePitchDeg, ["rlj5"] = p.MidAnklePitchDeg,
+            ["laj1"] = p.MidArmPitchDeg, ["raj1"] = p.MidArmPitchDeg,
         };
         return
         [
-            new KeyframeSlot(ZeroMoveTime, ZeroPose),
-            new KeyframeSlot(ZeroSettleTime, ZeroPose),
-            .. motion,
-            new KeyframeSlot(0.35, crouchForward),
-            new KeyframeSlot(0.40, midStand),
-            new KeyframeSlot(0.40, ZeroPose),
-            new KeyframeSlot(FinalHoldTime, ZeroPose),
+            new KeyframeSlot(p.ZeroMoveTime, ZeroPose),
+            new KeyframeSlot(p.ZeroSettleTime, ZeroPose),
+            .. motion.Select(slot => Scale(slot, p.MotionTimeScale)),
+            new KeyframeSlot(p.CrouchTime, crouchForward),
+            new KeyframeSlot(p.MidStandTime, midStand),
+            new KeyframeSlot(p.StandTime, ZeroPose),
+            new KeyframeSlot(p.FinalHoldTime, ZeroPose),
         ];
     }
 
     /// <summary>Zero 姿勢への移行・安定待ち、本体モーション、最終姿勢の保持を連結する。</summary>
-    private static KeyframeSlot[] ComposeFlip(IReadOnlyList<KeyframeSlot> motion)
+    private static KeyframeSlot[] ComposeFlip(IReadOnlyList<KeyframeSlot> motion, GetUpParameters p)
     {
         var final = new Dictionary<string, double>(ZeroPose);
         foreach (var slot in motion)
@@ -91,12 +98,16 @@ public static class GetUpMotions
         }
         return
         [
-            new KeyframeSlot(ZeroMoveTime, ZeroPose),
-            new KeyframeSlot(ZeroSettleTime, ZeroPose),
+            new KeyframeSlot(p.ZeroMoveTime, ZeroPose),
+            new KeyframeSlot(p.ZeroSettleTime, ZeroPose),
             .. motion,
-            new KeyframeSlot(FinalHoldTime, final),
+            new KeyframeSlot(p.FinalHoldTime, final),
         ];
     }
+
+    /// <summary>スロットの所要時間を <paramref name="scale"/> 倍する（等倍なら同一インスタンスを返す）。</summary>
+    private static KeyframeSlot Scale(KeyframeSlot slot, double scale) =>
+        scale == 1.0 ? slot : new KeyframeSlot(slot.Duration * scale, slot.Targets);
 
     /// <summary>ロボットタイプに対応するモーションを選ぶ。</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="robotType"/> が範囲外。</exception>

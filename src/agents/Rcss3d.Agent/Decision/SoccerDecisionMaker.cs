@@ -131,16 +131,20 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
     /// 自分の背番号（1〜11）。サーバーの <c>GS unum</c> を受信するまでのロール割り当てに使う。<c>null</c> で両方とも不明なら
     /// ロール割り当てをせず常にチェイサーとして動く。
     /// </param>
-    public SoccerDecisionMaker(RobotType type, PathPlanner? planner = null, double kickDirectionBiasDeg = 0.0, int? unum = null)
+    /// <param name="tuning">外部 JSON 由来のパラメータ。<c>null</c> なら全て既定値。</param>
+    public SoccerDecisionMaker(RobotType type, PathPlanner? planner = null, double kickDirectionBiasDeg = 0.0, int? unum = null, SkillTuning? tuning = null)
     {
         _planner = planner ?? new PathPlanner();
         _unum = unum is >= 1 and <= Formation.SlotCount ? unum : null;
         _kickDirectionBiasDeg = double.IsFinite(kickDirectionBiasDeg) ? kickDirectionBiasDeg : 0.0;
-        GetUpFront = new KeyframeSkill("GetUpFront", GetUpMotions.GetUpFront(type.TypeId));
-        GetUpBack = new KeyframeSkill("GetUpBack", GetUpMotions.GetUpBack(type.TypeId));
-        GetUpSide = new KeyframeSkill("GetUpSide", GetUpMotions.Flip());
-        Kick = new KeyframeSkill("Kick", KickMotions.BasicKick(type.TypeId));
-        Walk = new WalkSkill(type);
+        tuning ??= SkillTuning.Default;
+        var getUp = tuning.GetUp;
+        var getUpGain = getUp?.Gain ?? KeyframeSkill.DefaultGain;
+        GetUpFront = new KeyframeSkill("GetUpFront", GetUpMotions.GetUpFront(type.TypeId, getUp), getUpGain);
+        GetUpBack = new KeyframeSkill("GetUpBack", GetUpMotions.GetUpBack(type.TypeId, getUp), getUpGain);
+        GetUpSide = new KeyframeSkill("GetUpSide", GetUpMotions.Flip(getUp), getUpGain);
+        Kick = new KeyframeSkill("Kick", KickMotions.BasicKick(type.TypeId, tuning.Kick), tuning.Kick?.Gain ?? KeyframeSkill.DefaultGain);
+        Walk = new WalkSkill(tuning.Walk ?? WalkParameters.ForRobotType(type.TypeId));
     }
 
     /// <summary>待機中の手振り（脚は伸ばして静止）。</summary>

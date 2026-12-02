@@ -1,0 +1,160 @@
+"""MonitorEpisodeRunner を、サーバー・エージェントなしの偽クライアント／偽プロセスで検証する。"""
+
+from pathlib import Path
+
+import pytest
+
+from cmaes.episodes import MonitorEpisodeRunner
+from cmaes.evaluators import create_evaluator, walk_should_stop
+from monitor.tracker import AgentState
+
+
+class FakeTracker:
+    def __init__(self):
+        self.time = None
+        self._agents = []
+        self.ball = None
+
+    def agents(self):
+        return list(self._agents)
+
+    def ball_position(self):
+        return self.ball
+
+
+class FakeClient:
+    """`script` の (time, agent_xyz, ball) を poll のたびに 1 つ進める。選手は最初の poll から存在する。"""
+
+    def __init__(self, script):
+        self.tracker = FakeTracker()
+        self.script, self.i, self.sent = list(script), 0, []
+        self.present = True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def wait_for_scene(self, timeout=10.0):
+        return self.tracker
+
+    def wait_until(self, predicate, timeout=10.0):
+        if predicate(self.tracker):
+            return self.tracker
+        self.tracker._agents = [AgentState("Left", 2, (-3.0, 0.0, 0.38), 0.0)] if self.present else []
+        if not predicate(self.tracker):
+            raise TimeoutError("condition not met")
+        return self.tracker
+
+    def set_play_mode(self, mode):
+        self.sent.append(("mode", mode))
+
+    def set_agent(self, unum, team, pos, rot=None):
+        self.sent.append(("agent", unum, team, tuple(pos), rot))
+
+    def set_ball(self, pos, vel=(0, 0, 0)):
+        self.sent.append(("ball", tuple(pos)))
+
+    def poll(self, timeout=None):
+        if self.i >= len(self.script):
+            raise TimeoutError("no more messages")
+        t, pos, ball = self.script[self.i]
+        self.i += 1
+        self.tracker.time = t
+        self.tracker._agents = [AgentState("Left", 2, pos, 0.0)] if self.present else []
+        self.tracker.ball = ball
+        return self.tracker
+
+
+class FakeProc:
+    def __init__(self):
+        self.terminated = False
+
+    def terminate(self):
+        self.terminated = True
+
+    def wait(self, timeout=None):
+        return 0
+
+    def kill(self):
+        raise AssertionError("should not need kill")
+
+
+def make_runner(client, procs, **kw):
+    def spawn(cmd):
+        proc = FakeProc()
+        proc.cmd = cmd
+        procs.append(proc)
+        return proc
+
+    return MonitorEpisodeRunner(agent_command=["dotnet", "Rcss3d.Agent.dll"], spawn=spawn, client_factory=lambda: client, **kw)
+
+
+def script(zs, dt=0.5, t0=100.0):
+    return [(t0 + i * dt, (-3.0 + 0.2 * i, 0.0, z), None) for i, z in enumerate(zs)]
+
+
+def test_walk_episode_resets_positions_records_relative_time_and_stops_agent():
+    client = FakeClient(script([0.38] * 10))
+    procs = []
+    runner = make_runner(client, procs)
+
+    trace = runner.run("walk", {"stepPeriod": 0.31}, walk_should_stop, episode_sec=2.0)
+
+    assert ("mode", "PlayOn") in client.sent
+    assert ("agent", 2, "Left", (-3.0, 0.0, 0.4), 0.0) in client.sent
+    assert trace.samples[0].t == 0.0
+    assert trace.samples[-1].t == pytest.approx(2.0)  # episode_sec でそこまでの観測を打ち切る
+    assert procs[0].terminated
+    cmd = procs[0].cmd
+    assert cmd[:2] == ["dotnet", "Rcss3d.Agent.dll"]
+    assert "--walk-params" in cmd and cmd[cmd.index("--walk") + 1:cmd.index("--walk") + 4] == ["1", "0", "0"]
+    assert "--no-draw" in cmd
+
+
+def test_early_stop_on_fall_ends_episode_before_time_limit():
+    client = FakeClient(script([0.38, 0.38, 0.10, 0.10, 0.10, 0.10]))
+    runner = make_runner(client, [])
+
+    trace = runner.run("walk", {}, walk_should_stop, episode_sec=30.0)
+
+    assert len(trace.samples) == 3 and trace.samples[-1].agent[2] == 0.10
+
+
+def test_end_to_end_with_evaluator_scores_fall_lower_than_stable_walk():
+    stable = create_evaluator("walk", make_runner(FakeClient(script([0.38] * 12)), []), 5.0).evaluate({})
+    fell = create_evaluator("walk", make_runner(FakeClient(script([0.38, 0.38, 0.10] + [0.10] * 9)), []), 5.0).evaluate({})
+    assert stable.score > fell.score
+    assert fell.metrics["fell"] is True
+
+
+def test_server_stall_returns_partial_trace_instead_of_raising():
+    client = FakeClient(script([0.38, 0.38]))
+    trace = make_runner(client, []).run("kick", {}, walk_should_stop, episode_sec=10.0)
+    assert len(trace.samples) == 2
+
+
+def test_params_file_contains_only_given_keys_and_is_removed_after_episode():
+    seen = {}
+
+    def spawn(cmd):
+        path = Path(cmd[cmd.index("--kick-params") + 1])
+        seen["text"] = path.read_text(encoding="utf-8")
+        seen["path"] = path
+        return FakeProc()
+
+    runner = MonitorEpisodeRunner(spawn=spawn, client_factory=lambda: FakeClient(script([0.38, 0.38])))
+    runner.run("kick", {"gain": 0.6}, walk_should_stop, episode_sec=1.0)
+
+    assert '"gain": 0.6' in seen["text"] and "leanTime" not in seen["text"]
+    assert not seen["path"].exists()
+
+
+def test_build_command_per_task_and_robot_type():
+    r = MonitorEpisodeRunner(agent_command=["a"], robot_type=4, team="T", unum=5, agent_port=3101)
+    getup = r.build_command("getup", Path("g.json"))
+    assert getup[getup.index("--getup-params") + 1] == "g.json"
+    assert getup[getup.index("--fall-test") + 1] == "front"
+    assert getup[getup.index("--type") + 1] == "4" and getup[getup.index("--port") + 1] == "3101"
+    assert "--soccer" in r.build_command("kick", Path("k.json"))
