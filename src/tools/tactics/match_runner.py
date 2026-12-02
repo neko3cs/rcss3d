@@ -107,6 +107,8 @@ class ServerMatchRunner:
             finally:
                 for proc in procs:
                     self._stop_agent(proc)
+                if bridge is not None:  # サーバー側への TCP 接続を先に閉じ、選手の除去を即座に反映させる
+                    bridge.close()
                 self._wait_agents_gone(client)
 
     # ---- 進行 -----------------------------------------------------------------------
@@ -199,5 +201,7 @@ class ServerMatchRunner:
         while time.monotonic() < deadline and client.tracker.agents():
             try:
                 client.poll(0.5)
-            except (TimeoutError, ConnectionError, RuntimeError):
+            except TimeoutError:
+                continue
+            except (ConnectionError, RuntimeError):
                 break

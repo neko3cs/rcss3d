@@ -26,7 +26,7 @@ MAX_DASH_PERCENT = 100.0
 MAX_KICK_POWER = 10.0
 FIELD_HALF_X = 15.0
 FIELD_HALF_Y = 10.0
-UPRIGHT_Z = 0.35
+UPRIGHT_Z = 0.385
 KICK_RANGE_M = 0.6
 KICK_COOLDOWN_S = 0.5  # シミュレーション時間
 
@@ -184,8 +184,9 @@ class FatProxyBridge:
 
     def close(self) -> None:
         self._stop.set()
-        if self._listener is not None:
-            self._listener.close()
+        listener, self._listener = self._listener, None
+        if listener is not None:
+            listener.close()
         with self._socks_lock:
             socks = list(self._socks)
         for s in socks:
@@ -215,9 +216,10 @@ class FatProxyBridge:
 
     # ---- 中継 -----------------------------------------------------------------------
     def _accept_loop(self) -> None:
-        while not self._stop.is_set():
+        listener = self._listener  # close() が self._listener を None にしても動き続けられるよう保持する
+        while not self._stop.is_set() and listener is not None:
             try:
-                conn, _ = self._listener.accept()  # type: ignore[union-attr]
+                conn, _ = listener.accept()
             except socket.timeout:
                 continue
             except OSError:

@@ -71,20 +71,20 @@ public static class Formation
     /// <summary>キックオフ時の配置の x の上限（m）。beam は自陣（x ≤ 0）のみ有効なうえ、センターサークル手前に留める。</summary>
     public const double KickOffMaxX = -0.3;
 
-    /// <summary>ボールが原点にあるときの各枠の基準位置と、ボールの x・y に追従する比率。</summary>
-    private static readonly (TeamRole Role, Vector2 Base, float ShiftX, float ShiftY)[] Slots =
+    /// <summary>ボールが原点にあるときの各枠の役割と基準位置（ボールへの追従比率は <see cref="TacticsParameters"/> が役割別に与える）。</summary>
+    private static readonly (TeamRole Role, Vector2 Base)[] Slots =
     [
-        (TeamRole.Goalkeeper, new(-14.0f, 0.0f), 0.0f, 0.0f),
-        (TeamRole.Defender, new(-9.0f, 5.0f), 0.5f, 0.35f),
-        (TeamRole.Defender, new(-10.0f, 1.8f), 0.5f, 0.35f),
-        (TeamRole.Defender, new(-10.0f, -1.8f), 0.5f, 0.35f),
-        (TeamRole.Defender, new(-9.0f, -5.0f), 0.5f, 0.35f),
-        (TeamRole.Supporter, new(-4.5f, 3.5f), 0.65f, 0.45f),
-        (TeamRole.Supporter, new(-5.5f, 0.0f), 0.65f, 0.45f),
-        (TeamRole.Supporter, new(-4.5f, -3.5f), 0.65f, 0.45f),
-        (TeamRole.Forward, new(-1.5f, 5.5f), 0.8f, 0.4f),
-        (TeamRole.Forward, new(-1.0f, 0.0f), 0.8f, 0.4f),
-        (TeamRole.Forward, new(-1.5f, -5.5f), 0.8f, 0.4f),
+        (TeamRole.Goalkeeper, new(-14.0f, 0.0f)),
+        (TeamRole.Defender, new(-9.0f, 5.0f)),
+        (TeamRole.Defender, new(-10.0f, 1.8f)),
+        (TeamRole.Defender, new(-10.0f, -1.8f)),
+        (TeamRole.Defender, new(-9.0f, -5.0f)),
+        (TeamRole.Supporter, new(-4.5f, 3.5f)),
+        (TeamRole.Supporter, new(-5.5f, 0.0f)),
+        (TeamRole.Supporter, new(-4.5f, -3.5f)),
+        (TeamRole.Forward, new(-1.5f, 5.5f)),
+        (TeamRole.Forward, new(-1.0f, 0.0f)),
+        (TeamRole.Forward, new(-1.5f, -5.5f)),
     ];
 
     /// <summary>
@@ -129,7 +129,7 @@ public static class Formation
         var slots = new FormationSlot[SlotCount];
         for (var i = 0; i < SlotCount; i++)
         {
-            var (role, basePosition, _, _) = Slots[i];
+            var (role, basePosition) = Slots[i];
             var (offsetX, shiftX, shiftY) = role switch
             {
                 TeamRole.Defender => (t.DefenderBaseXOffset, t.DefenderShiftX, t.DefenderShiftY),

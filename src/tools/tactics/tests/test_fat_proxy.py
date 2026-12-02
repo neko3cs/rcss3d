@@ -7,7 +7,7 @@ import pytest
 
 from monitor.framing import FrameDecoder, encode_frame
 from monitor.tracker import AgentState
-from tactics.fat_proxy import (FatProxyBridge, ProxyDash, ProxyKick, compute_dash_pose, compute_kick_velocity,
+from tactics.fat_proxy import (UPRIGHT_Z, FatProxyBridge, ProxyDash, ProxyKick, compute_dash_pose, compute_kick_velocity,
                                parse_proxy_commands)
 
 
@@ -29,7 +29,7 @@ def test_parse_no_proxy():
 
 def test_dash_forward_side_turn():
     nx, ny, nz, nyaw = compute_dash_pose(0, 0, 0.3, 0.0, ProxyDash(100, 0, 0))
-    assert (nx, ny, nz, nyaw) == pytest.approx((0.85 * 0.02, 0.0, 0.35, 0.0))
+    assert (nx, ny, nz, nyaw) == pytest.approx((0.85 * 0.02, 0.0, UPRIGHT_Z, 0.0))
     nx, ny, _, _ = compute_dash_pose(0, 0, 0.3, 90.0, ProxyDash(100, 0, 0))  # 前進は向きに従う
     assert (nx, ny) == pytest.approx((0.0, 0.017), abs=1e-9)
     nx, ny, _, _ = compute_dash_pose(0, 0, 0.3, 0.0, ProxyDash(0, 100, 0))  # 左が +y
@@ -123,7 +123,8 @@ def test_bridge_relays_and_converts_proxy_commands():
     with FatProxyBridge("127.0.0.1", server.port, monitor, left_team="L", right_team="R") as bridge:
         # MonitorTracker の yaw_deg = -90° がフィールド +x 向き（正面 0°）
         bridge.update_state([AgentState("Left", 2, (0.0, 0.0, 0.3), -90.0)], (0.3, 0.0, 0.042), 1.0)
-        agent = socket.create_connection(("127.0.0.1", bridge.port), timeout=3)
+        port = bridge.port
+        agent = socket.create_connection(("127.0.0.1", port), timeout=3)
         assert _recv_frame(agent) == "hello-from-server"  # サーバー → エージェント
         agent.sendall(encode_frame("(scene rsg/agent/nao/nao.rsg 0)(syn)"))
         agent.sendall(encode_frame("(init (unum 2)(teamname L))(syn)"))
@@ -141,8 +142,9 @@ def test_bridge_relays_and_converts_proxy_commands():
         assert len(monitor.balls) == 1
         agent.close()
     assert bridge._threads == []
+    bridge.close()  # 2 回目も安全（冪等）
     with pytest.raises(OSError):
-        socket.create_connection(("127.0.0.1", bridge.port), timeout=0.5)
+        socket.create_connection(("127.0.0.1", port), timeout=0.5)
 
 
 def test_kick_ignored_when_far_from_ball():
