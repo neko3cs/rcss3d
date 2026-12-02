@@ -1,0 +1,110 @@
+import socket
+import threading
+
+import pytest
+
+from monitor import MonitorClient
+from monitor.framing import FrameDecoder, encode_frame
+
+
+class FakeMonitorServer:
+    """1 接続だけ受け付け、受信フレームを記録し、指定メッセージを送る簡易サーバー。"""
+
+    def __init__(self, to_send):
+        self.received: list[str] = []
+        self._to_send = to_send
+        self._listener = socket.socket()
+        self._listener.bind(("127.0.0.1", 0))
+        self._listener.listen(1)
+        self.port = self._listener.getsockname()[1]
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        conn, _ = self._listener.accept()
+        with conn:
+            data = b"".join(encode_frame(m) for m in self._to_send)
+            for i in range(0, len(data), 5):  # 細切れで送ってフレーム再構成を確認
+                conn.sendall(data[i : i + 5])
+            decoder = FrameDecoder()
+            conn.settimeout(2)
+            try:
+                while len(self.received) < 3:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    self.received += decoder.feed(chunk)
+            except OSError:
+                pass
+        self._listener.close()
+
+    def join(self):
+        self._thread.join(timeout=3)
+
+
+def test_client_receives_state_and_sends_commands():
+    server = FakeMonitorServer(
+        [
+            "((play_modes BeforeKickOff PlayOn)(time 0)(play_mode 0))(RSG 0 1)"
+            "((nd TRF (SLT 1 0 0 0 0 1 0 0 0 0 1 0 1 2 3 1)(nd StaticMesh (load models/soccerball.obj))))",
+            "((time 0.02)(play_mode 1))",
+        ]
+    )
+    with MonitorClient("127.0.0.1", server.port, timeout=2) as client:
+        client.wait_for_scene(timeout=2)
+        client.wait_until(lambda t: t.play_mode == "PlayOn", timeout=2)
+        assert client.tracker.time == 0.02
+        assert client.tracker.ball_position() == pytest.approx((1, 2, 3))
+        client.set_play_mode("PlayOn")
+        client.set_ball((0, 0, 0.042), (1, 0, 0))
+        client.set_agent(1, "Left", (-2, 0, 0.4), rot=0)
+        server.join()
+    assert server.received == [
+        "(playMode PlayOn)",
+        "(ball (pos 0 0 0.042) (vel 1 0 0))",
+        "(agent (unum 1) (team Left) (move -2 0 0.4 0))",
+    ]
+
+
+def test_client_timeout_and_close_detection():
+    server = FakeMonitorServer([])
+    with MonitorClient("127.0.0.1", server.port, timeout=0.2) as client:
+        with pytest.raises(TimeoutError):
+            client.poll()
+    server.join()
+
+
+def test_wait_until_returns_immediately_when_already_satisfied():
+    server = FakeMonitorServer([])  # 何も送らない: 受信待ちすれば TimeoutError になる
+    with MonitorClient("127.0.0.1", server.port, timeout=0.2) as client:
+        assert client.wait_until(lambda t: True, timeout=0.2) is client.tracker
+    server.join()
+
+
+def test_send_and_read_before_connect_raise_runtime_error():
+    client = MonitorClient("127.0.0.1", 1)
+    with pytest.raises(RuntimeError, match="not connected"):
+        client.send("(x)")
+    with pytest.raises(RuntimeError, match="not connected"):
+        client.read_message()
+
+
+def test_reconnect_resets_decoder_pending_and_tracker():
+    first = FakeMonitorServer(["((time 5))"])
+    client = MonitorClient("127.0.0.1", first.port, timeout=2)
+    client.connect()
+    client.poll(2)
+    assert client.tracker.time == 5.0
+    client._decoder.feed(b"\x00\x00\x00\x09(partial")  # 中途半端な受信データ
+    client._pending.append("(stale)")
+    client.close()
+    first.join()
+
+    second = FakeMonitorServer(["((time 1))"])
+    client.port = second.port
+    client.connect()
+    assert client.tracker.time is None and client._pending == []
+    client.poll(2)
+    assert client.tracker.time == 1.0
+    client.close()
+    second.join()

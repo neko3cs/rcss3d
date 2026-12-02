@@ -1,0 +1,17 @@
+[project]
+name = "rcss3d-tools"
+version = "0.1.0"
+description = "rcssserver3d モニターポート (3200) クライアントと学習・評価用ツール"
+requires-python = ">=3.10"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["."]
+norecursedirs = [".venv", "__pycache__", ".*"]
