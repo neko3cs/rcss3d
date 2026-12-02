@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from rcss3d_tools.monitor import MonitorTracker
+from monitor.tracker import MonitorTracker
 
 
 def slt(x=0.0, y=0.0, z=0.0, yaw_deg=0.0):

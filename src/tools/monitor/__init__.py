@@ -2,7 +2,7 @@
 
 from .client import MonitorClient
 from .commands import agent_command, ball_command, play_mode_command
-from .monitor import AgentState, MonitorTracker
+from .tracker import AgentState, MonitorTracker
 
 __all__ = [
     "AgentState",

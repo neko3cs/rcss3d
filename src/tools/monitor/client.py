@@ -8,7 +8,7 @@ from typing import Callable, Iterable
 
 from .commands import agent_command, ball_command, play_mode_command
 from .framing import FrameDecoder, encode_frame
-from .monitor import MonitorTracker
+from .tracker import MonitorTracker
 
 DEFAULT_HOST = "localhost"
 DEFAULT_PORT = 3200

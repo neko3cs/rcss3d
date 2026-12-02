@@ -1,8 +1,8 @@
 import pytest
 
-from rcss3d_tools.commands import agent_command, ball_command, play_mode_command
-from rcss3d_tools.framing import FrameDecoder, encode_frame
-from rcss3d_tools.sexp import SExpError, parse, parse_all
+from monitor.commands import agent_command, ball_command, play_mode_command
+from monitor.framing import FrameDecoder, encode_frame
+from monitor.sexp import SExpError, parse, parse_all
 
 
 def test_parse_nested_and_concatenated():

@@ -62,7 +62,7 @@ tools-test: ## Python ツール (src/tools) の単体テストを実行
 	uv run --project $(TOOLS_PROJ) pytest $(TOOLS_PROJ)
 
 monitor-smoke: ## モニターポート 3200 の疎通確認（要サーバー起動、SMOKE_ARGS で引数指定）
-	uv run --project $(TOOLS_PROJ) python $(TOOLS_PROJ)/monitor_smoke.py $(SMOKE_ARGS)
+	uv run --project $(TOOLS_PROJ) python $(TOOLS_PROJ)/monitor/monitor_smoke.py $(SMOKE_ARGS)
 
 team: agent-build ## 1 チーム分（既定 11 体）の .NET 11 エージェントを起動
 	$(LAUNCH_TEAM) --team "$(TEAM)" --players "$(PLAYERS)" $(AGENT_ARGS)
