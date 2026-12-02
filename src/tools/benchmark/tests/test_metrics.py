@@ -52,6 +52,29 @@ def test_telemetry_collector_counts_attack_falls_and_repositions():
     assert res.team_a_repositions == 0 and res.team_b_repositions == 1
 
 
+def test_on_play_reset_ignores_beam_jump_across_reset():
+    c = MatchTelemetryCollector()
+    for i in range(5):
+        c.observe(
+            sim_time=i * 0.2,
+            play_mode="PlayOn",
+            ball_pos=(0.0, 0.0, 0.042),
+            agents=[AgentState("Left", 10, (-0.5, 0.0, 0.38), 0.0), AgentState("Right", 10, (0.5, 0.0, 0.38), 0.0)],
+        )
+    # 猶予時間超過後の PlayOn 継続中にリセット -> 再 beam 相当の大移動はカウントしない
+    c.on_play_reset()
+    for i in range(5):
+        c.observe(
+            sim_time=10.0 + i * 0.2,
+            play_mode="PlayOn",
+            ball_pos=(0.0, 0.0, 0.042),
+            agents=[AgentState("Left", 10, (-10.0, 3.0, 0.38), 0.0), AgentState("Right", 10, (10.0, -3.0, 0.38), 0.0)],
+        )
+
+    res = c.build_result(match_index=0, left_score=0, right_score=0, elapsed_sim_time=11.0)
+    assert res.team_a_repositions == 0 and res.team_b_repositions == 0
+
+
 def test_match_result_flip_and_summarize():
     m0 = MatchResult(0, False, 3, 1, 0.7, 0.3, 4.0, 1, 3, 0, 2, 60.0, 100)
     m1_raw = MatchResult(1, False, 0, 2, 0.2, 0.8, -5.0, 4, 1, 1, 0, 60.0, 100)

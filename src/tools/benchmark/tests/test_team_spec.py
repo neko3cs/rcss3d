@@ -93,3 +93,26 @@ def test_preset_json_loading(tmp_path):
     assert a.name == "A" and a.extra_args == ("--tactics-params", "a.json")
     assert b.name == "B" and b.mode == "command"
     assert overrides == {"matches": 4, "players": 5, "half_duration_s": 60}
+
+
+def test_preset_json_rejects_unknown_keys(tmp_path):
+    typo_file = tmp_path / "typo.json"
+    typo_file.write_text(
+        json.dumps({"half_duration": 60, "left": {"name": "A"}, "right": {"name": "B"}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="half_duration"):
+        load_benchmark_preset(typo_file)
+
+    team_typo_file = tmp_path / "team_typo.json"
+    team_typo_file.write_text(
+        json.dumps({"left": {"name": "A", "extra_arg": "--fat-proxy"}, "right": {"name": "B"}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="extra_arg"):
+        load_benchmark_preset(team_typo_file)
+
+    team_file = tmp_path / "team.json"
+    team_file.write_text(json.dumps({"name": "A", "robot_type": [0]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="robot_type"):
+        load_team_preset(team_file)

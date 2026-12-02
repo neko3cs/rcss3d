@@ -194,6 +194,16 @@ class MatchTelemetryCollector:
         self._play_on_entered_at: float | None = None
         self._last_play_mode: str | None = None
 
+    def on_play_reset(self) -> None:
+        """ハーフタイムやゴール後の再 beam でプレーを再開する直前に呼び、位置追跡と PlayOn 遷移状態を初期化する。
+
+        観測されない beam 区間をまたいで直前の PlayOn 状態が残ると、再 beam による座標ジャンプが
+        反則移動（reposition）として誤カウントされるため。
+        """
+        self._last_play_mode = None
+        self._play_on_entered_at = None
+        self._tracks.clear()
+
     def observe(
         self,
         *,
