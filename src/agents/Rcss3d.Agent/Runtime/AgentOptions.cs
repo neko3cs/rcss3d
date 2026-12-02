@@ -59,9 +59,21 @@ public sealed record AgentOptions
     /// </summary>
     public bool FatProxy { get; init; }
 
+    /// <summary>歩行パラメータ JSON のパス（<c>--walk-params</c>）。<c>null</c> なら既定値。</summary>
+    public string? WalkParamsPath { get; init; }
+
+    /// <summary>キックパラメータ JSON のパス（<c>--kick-params</c>）。<c>null</c> なら既定値。</summary>
+    public string? KickParamsPath { get; init; }
+
+    /// <summary>起き上がりパラメータ JSON のパス（<c>--getup-params</c>）。<c>null</c> なら既定値。</summary>
+    public string? GetUpParamsPath { get; init; }
+
+    /// <summary>既定パラメータを JSON で標準出力へ書き出して終了する対象（<c>walk</c>/<c>kick</c>/<c>getup</c>）。<c>null</c> なら通常起動。</summary>
+    public string? DumpDefaultParams { get; init; }
+
     /// <summary>使い方の表示文字列。</summary>
     public const string Usage =
-        "Usage: Rcss3d.Agent [--host <host>] [--port <port>] [--team <name>] [--unum <1-11>] [--type <0-4>] [--beam <x> <y> <rot>] [--no-draw] [--draw-host <host>] [--draw-port <port>] [--fall-test <front|back|left|right>] [--head-track] [--walk <forward> <sideways> <turn>] [--soccer] [--fat-proxy]";
+        "Usage: Rcss3d.Agent [--host <host>] [--port <port>] [--team <name>] [--unum <1-11>] [--type <0-4>] [--beam <x> <y> <rot>] [--no-draw] [--draw-host <host>] [--draw-port <port>] [--fall-test <front|back|left|right>] [--head-track] [--walk <forward> <sideways> <turn>] [--soccer] [--fat-proxy] [--walk-params <path>] [--kick-params <path>] [--getup-params <path>] [--dump-default-params <walk|kick|getup>]";
 
     /// <summary>コマンドライン引数を解析する。</summary>
     /// <exception cref="ArgumentException">未知のオプション、値の欠落、または範囲外・不正な値。</exception>
@@ -86,6 +98,10 @@ public sealed record AgentOptions
                 "--head-track" => options with { HeadTrack = true },
                 "--soccer" => options with { Soccer = true },
                 "--fat-proxy" => options with { FatProxy = true },
+                "--walk-params" => options with { WalkParamsPath = ValidatePath(Next(), "--walk-params") },
+                "--kick-params" => options with { KickParamsPath = ValidatePath(Next(), "--kick-params") },
+                "--getup-params" => options with { GetUpParamsPath = ValidatePath(Next(), "--getup-params") },
+                "--dump-default-params" => options with { DumpDefaultParams = ValidateDumpTarget(Next()) },
                 "--walk" => options with
                 {
                     Walk = new WalkCommand(ParseUnit(Next(), "--walk forward"), ParseUnit(Next(), "--walk sideways"), ParseUnit(Next(), "--walk turn")),
@@ -125,6 +141,15 @@ public sealed record AgentOptions
             ? v
             : throw new ArgumentException($"{name} must be in [-1, 1] (got '{text}').");
     }
+
+    /// <summary>パスが空白のみでないことを検証する。</summary>
+    private static string ValidatePath(string path, string name) =>
+        !string.IsNullOrWhiteSpace(path) ? path : throw new ArgumentException($"{name} must not be empty.");
+
+    /// <summary>書き出し対象が walk/kick/getup のいずれかかを検証する。</summary>
+    private static string ValidateDumpTarget(string target) => target is "walk" or "kick" or "getup"
+        ? target
+        : throw new ArgumentException("--dump-default-params must be one of: walk, kick, getup.");
 
     /// <summary>ホスト名が空白のみでないことを検証する。</summary>
     private static string ValidateHost(string host, string name) =>

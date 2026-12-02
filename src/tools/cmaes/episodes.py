@@ -1,0 +1,133 @@
+"""実機エピソード実行: 事前ビルド済み .NET エージェントを起動し、モニターポート (3200) で位置をリセット・観測する。
+
+1 エピソード = 候補パラメータ JSON を書く → エージェント起動 → PlayOn にして初期位置へ配置 →
+`episode_sec`（シミュレーション時間）または早期打ち切り条件まで観測 → エージェント停止。
+"""
+
+from __future__ import annotations
+
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Mapping, Protocol, Sequence
+
+from monitor import MonitorClient, MonitorTracker
+
+from .evaluators import EpisodeTrace, Sample, StopPredicate
+from .space import get_space
+
+# タスク別のエージェント起動引数とパラメータ JSON のオプション名
+_SCENARIOS: dict[str, tuple[str, list[str]]] = {
+    "walk": ("--walk-params", ["--walk", "1", "0", "0"]),
+    "kick": ("--kick-params", ["--soccer"]),
+    "getup": ("--getup-params", ["--fall-test", "front"]),
+}
+# タスク別の初期配置: (選手 xy, 選手の向き deg, ボール xyz)
+_START: dict[str, tuple[tuple[float, float], float, tuple[float, float, float]]] = {
+    "walk": ((-3.0, 0.0), 0.0, (3.0, 3.0, 0.042)),
+    "kick": ((-0.6, 0.0), 0.0, (0.0, 0.0, 0.042)),
+    "getup": ((-3.0, 0.0), 0.0, (3.0, 3.0, 0.042)),
+}
+
+
+class AgentProcess(Protocol):
+    def terminate(self) -> None: ...
+    def wait(self, timeout: float | None = None) -> object: ...
+    def kill(self) -> None: ...
+
+
+def default_agent_command(repo_root: Path) -> list[str]:
+    """事前ビルド済み DLL を直接実行する（`make agent-build` 後）。ビルドは評価ごとに行わない。"""
+    dll = repo_root / "src" / "agents" / "Rcss3d.Agent" / "bin" / "Debug" / "net11.0" / "Rcss3d.Agent.dll"
+    return ["dotnet", str(dll)]
+
+
+@dataclass
+class MonitorEpisodeRunner:
+    host: str = "localhost"
+    agent_port: int = 3100
+    monitor_port: int = 3200
+    team: str = "CMAES"
+    unum: int = 2
+    agent_command: Sequence[str] = field(default_factory=lambda: ["dotnet", "Rcss3d.Agent.dll"])
+    robot_type: int | None = None
+    spawn: Callable[[list[str]], AgentProcess] = lambda cmd: subprocess.Popen(  # noqa: E731
+        cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    client_factory: Callable[[], MonitorClient] | None = None
+    connect_timeout: float = 15.0
+    poll_timeout: float = 5.0
+
+    def _client(self) -> MonitorClient:
+        if self.client_factory is not None:
+            return self.client_factory()
+        return MonitorClient(self.host, self.monitor_port)
+
+    def build_command(self, task: str, params_path: Path) -> list[str]:
+        option, scenario = _SCENARIOS[task]
+        cmd = [*self.agent_command, "--host", self.host, "--port", str(self.agent_port),
+               "--team", self.team, "--unum", str(self.unum), "--no-draw"]
+        if self.robot_type is not None:
+            cmd += ["--type", str(self.robot_type)]
+        return [*cmd, option, str(params_path), *scenario]
+
+    def run(self, task: str, params: Mapping[str, float], stop: StopPredicate, episode_sec: float) -> EpisodeTrace:
+        space = get_space(task)
+        with tempfile.TemporaryDirectory(prefix="rcss3d-cmaes-") as tmp:
+            params_path = Path(tmp) / f"{task}.json"
+            space.save_json(params_path, params)
+            (px, py), yaw, ball = _START[task]
+            with self._client() as client:
+                client.wait_for_scene(self.connect_timeout)
+                proc = self.spawn(self.build_command(task, params_path))
+                try:
+                    return self._observe(client, task, stop, episode_sec, (px, py), yaw, ball)
+                finally:
+                    self._stop_agent(proc)
+                    self._wait_agent_gone(client)
+
+    def _is_present(self, tracker: MonitorTracker) -> bool:
+        return any(a.team == "Left" and a.unum == self.unum for a in tracker.agents())
+
+    def _observe(self, client, task, stop, episode_sec, xy, yaw, ball) -> EpisodeTrace:
+        client.wait_until(self._is_present, self.connect_timeout)
+        client.set_play_mode("PlayOn")
+        client.set_agent(self.unum, "Left", (xy[0], xy[1], 0.4), rot=yaw)
+        client.set_ball(ball)
+        samples: list[Sample] = []
+        t0: float | None = None
+        while True:
+            try:
+                tracker = client.poll(self.poll_timeout)
+            except TimeoutError:
+                break  # サーバーが進まない（エージェント切断など）。ここまでの観測で評価する
+            now = tracker.time
+            me = next((a for a in tracker.agents() if a.team == "Left" and a.unum == self.unum), None)
+            if now is None or me is None:
+                continue
+            if t0 is None:
+                t0 = now
+            samples.append(Sample(now - t0, me.pos, me.yaw_deg, tracker.ball_position()))
+            if now - t0 >= episode_sec or stop(samples):
+                break
+        return EpisodeTrace(tuple(samples), episode_sec)
+
+    @staticmethod
+    def _stop_agent(proc: AgentProcess) -> None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5.0)
+
+    def _wait_agent_gone(self, client: MonitorClient) -> None:
+        """次のエピソードで同じ背番号を再登録できるよう、サーバーが選手を取り除くまで少し待つ。"""
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and self._is_present(client.tracker):
+            try:
+                client.poll(0.5)
+            except (TimeoutError, ConnectionError):
+                break
