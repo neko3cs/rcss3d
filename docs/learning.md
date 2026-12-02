@@ -128,3 +128,19 @@ make agent AGENT_ARGS="--soccer --fat-proxy --tactics-params runs/tactics/best_p
 - `kick`（強さ [0, 10]、胴体基準の方向 deg、仰角 deg）: ボールが 0.6 m 以内でクールダウン外のときだけ `(ball (pos ...) (vel ...))` で初速を与える。右チームはチーム基準の向きを +180° してサーバー座標へ変換する。
 - 簡易モデルであり物理的な歩行・キックの再現ではない。戦術係数の相対比較用で、実機の挙動とは差がある。
 - 適応度（`evaluator.py`）は得点差を主軸に、平均ボール x・敵陣滞在率・ゴール接近度で 0-0 でも勾配を与える（左チーム視点、`FitnessWeights` で重み調整）。
+
+---
+
+## 7. 自動ベンチマーク・試合評価ランナー（`src/tools/benchmark/`）
+
+戦術やスキルの改修前後・異なるバイナリや外部ベースコード（FCP / UT / Magma 等）を 11vs11（または任意人数）で複数試合自動対戦させ、勝率・得失点・敵陣滞在率・転倒回数・反則による強制移動回数を集計する（標準ライブラリのみ、モニターポート `3200` ベース）。
+
+### 7.1 使い方
+```bash
+make agent-build && make server-fast
+make benchmark BENCH_ARGS="--matches 5 --players 11 --half-duration 300"
+make benchmark BENCH_ARGS="--left-args '--tactics-params runs/tactics/best_params.json' --matches 4 --players 3 --half-duration 45"
+make benchmark BENCH_ARGS="--preset bench_preset.json --out-dir runs/benchmark"
+```
+- 既定では前後半（`--halves 2`）・奇数試合目で左右入れ替え（`--swap-sides`）を行い、すべて Team A 視点に正規化して `runs/benchmark/` へ `summary.json` / `matches.csv` / `summary.md` を出力する。
+- 過去コミットのビルドや外部ベースコードは `--right-mode command --right-cmd "/path/to/bin --host {host} --port {port} --team {team} --unum {unum}"` や `--right-mode launch_script --right-cmd "/path/to/start.sh {host} {port} {team}"`、またはプリセット JSON（`left` / `right`）で指定できる。

@@ -1,4 +1,4 @@
-.PHONY: help server server-fast stop roboviz demo-agent agent agent-build agent-test tools-test monitor-smoke cmaes tactics-cmaes tactics-compare rl-train rl-export rl-fixtures team match-11v11
+.PHONY: help server server-fast stop roboviz demo-agent agent agent-build agent-test tools-test monitor-smoke cmaes tactics-cmaes tactics-compare benchmark rl-train rl-export rl-fixtures team match-11v11
 
 AGENT_SLN := src/agents/Rcss3d.Agents.slnx
 AGENT_PROJ := src/agents/Rcss3d.Agent
@@ -75,6 +75,9 @@ tactics-cmaes: ## FatProxy 戦術係数を CMA-ES で最適化（要 make agent-
 
 tactics-compare: ## 2 つの戦術パラメータ JSON を対戦させて比較（例: TACTICS_ARGS="--left-params runs/tactics/best_params.json --matches 4"）
 	$(AGENT_ENV) uv run --project $(TOOLS_PROJ) --group cmaes python $(TOOLS_PROJ)/tactics/run_tactics.py compare $(TACTICS_ARGS)
+
+benchmark: ## 自動ベンチマーク・A/B 試合評価を実行（要 make agent-build とサーバー起動、BENCH_ARGS で引数指定。例: BENCH_ARGS="--matches 5 --players 11"）
+	$(AGENT_ENV) uv run --project $(TOOLS_PROJ) python $(TOOLS_PROJ)/benchmark/run_benchmark.py $(BENCH_ARGS)
 
 rl-train: ## PPO（左右対称性拡張）で歩行方策を学習（要サーバー、RL_ARGS で引数指定。例: RL_ARGS="--total-timesteps 200000 --export-onnx"）
 	uv run --project $(TOOLS_PROJ) --group rl python $(TOOLS_PROJ)/rl/train_ppo.py $(RL_ARGS)
