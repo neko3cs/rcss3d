@@ -189,6 +189,39 @@ public static class AgentRuntimeTests
             kickOut.ShouldNotContain("(proxy dash", Case.Sensitive);
         }
 
+        [Fact]
+        public void FatProxyモードでは加速度が未安定や転倒相当でも直立として意思決定器へ渡す()
+        {
+            var options = new AgentOptions { TeamName = "FC-neko3cs", Unum = 2, Soccer = true, FatProxy = true, Draw = false };
+            var decision = new FallStateRecordingDecisionMaker();
+            var runtime = new AgentRuntime(options, decision, TextWriter.Null);
+
+            // 加速度が無い（未安定）フレームでも、仰向け相当の加速度が規定サイクル続いても Upright のまま。
+            runtime.StepOnce("(time (now 1.00))(GS (unum 2) (team left) (t 0) (pm BeforeKickOff))");
+            for (var i = 0; i < 20; i++)
+            {
+                runtime.StepOnce(string.Create(CultureInfo.InvariantCulture,
+                    $"(time (now {1.02 + i * 0.02:F2}))(GS (t 1) (pm PlayOn))(ACC (n torso) (a 0 9.8 0.3))"));
+            }
+
+            decision.Observed.ShouldNotBeEmpty();
+            decision.Observed.ShouldAllBe(state => state == FallState.Upright);
+        }
+
+        /// <summary>意思決定器へ渡された転倒状態を記録するスタブ。</summary>
+        private sealed class FallStateRecordingDecisionMaker : IDecisionMaker
+        {
+            /// <summary>呼び出しごとに渡された <see cref="BodyModel.FallState"/> の履歴。</summary>
+            public List<FallState> Observed { get; } = [];
+
+            /// <inheritdoc />
+            public ISkill SelectSkill(WorldModel world, BodyModel body)
+            {
+                Observed.Add(body.FallState);
+                return new WaveSkill();
+            }
+        }
+
         /// <summary>FatProxy テスト用に歩行スキルとキック意図を返すスタブ意思決定器。</summary>
         private sealed class StubProxyDecisionMaker(ISkill skill) : IDecisionMaker, IKickIntent
         {

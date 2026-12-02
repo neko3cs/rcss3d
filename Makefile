@@ -1,4 +1,4 @@
-.PHONY: help server server-fast stop roboviz demo-agent agent agent-build agent-test tools-test monitor-smoke cmaes rl-train rl-export rl-fixtures team match-11v11
+.PHONY: help server server-fast stop roboviz demo-agent agent agent-build agent-test tools-test monitor-smoke cmaes tactics-cmaes tactics-compare rl-train rl-export rl-fixtures team match-11v11
 
 AGENT_SLN := src/agents/Rcss3d.Agents.slnx
 AGENT_PROJ := src/agents/Rcss3d.Agent
@@ -13,6 +13,7 @@ ifeq ($(OS),Windows_NT)
   ROBOVIZ_BIN ?= RoboViz\bin\roboviz.bat
   AGENT_DOTNET_BIN ?= dotnet
   DOTNET := $(AGENT_DOTNET_BIN)
+  AGENT_ENV :=
   LAUNCH_TEAM := powershell -NoProfile -ExecutionPolicy Bypass -File src/agents/launch-team.ps1
 else
   DOCKER ?= docker
@@ -20,6 +21,7 @@ else
   AGENT_DOTNET_ROOT ?= /opt/homebrew/opt/dotnet/libexec
   AGENT_DOTNET_BIN ?= /opt/homebrew/bin/dotnet
   DOTNET := DOTNET_ROOT=$(AGENT_DOTNET_ROOT) $(AGENT_DOTNET_BIN)
+  AGENT_ENV := DOTNET_ROOT=$(AGENT_DOTNET_ROOT) PATH="$(dir $(AGENT_DOTNET_BIN)):$$PATH"
   LAUNCH_TEAM := DOTNET_ROOT=$(AGENT_DOTNET_ROOT) src/agents/launch-team.sh
 endif
 
@@ -66,7 +68,13 @@ monitor-smoke: ## モニターポート 3200 の疎通確認（要サーバー�
 	uv run --project $(TOOLS_PROJ) python $(TOOLS_PROJ)/monitor/monitor_smoke.py $(SMOKE_ARGS)
 
 cmaes: ## CMA-ES でパラメータ最適化（要 make agent-build とサーバー起動、CMAES_ARGS で引数指定。例: CMAES_ARGS="--task walk"）
-	uv run --project $(TOOLS_PROJ) --group cmaes python $(TOOLS_PROJ)/cmaes/run_cmaes.py $(CMAES_ARGS)
+	$(AGENT_ENV) uv run --project $(TOOLS_PROJ) --group cmaes python $(TOOLS_PROJ)/cmaes/run_cmaes.py $(CMAES_ARGS)
+
+tactics-cmaes: ## FatProxy 戦術係数を CMA-ES で最適化（要 make agent-build とサーバー起動、TACTICS_ARGS で引数指定。例: TACTICS_ARGS="--opponent-mode selfplay --swap-sides"）
+	$(AGENT_ENV) uv run --project $(TOOLS_PROJ) --group cmaes python $(TOOLS_PROJ)/tactics/run_tactics.py optimize $(TACTICS_ARGS)
+
+tactics-compare: ## 2 つの戦術パラメータ JSON を対戦させて比較（例: TACTICS_ARGS="--left-params runs/tactics/best_params.json --matches 4"）
+	$(AGENT_ENV) uv run --project $(TOOLS_PROJ) --group cmaes python $(TOOLS_PROJ)/tactics/run_tactics.py compare $(TACTICS_ARGS)
 
 rl-train: ## PPO（左右対称性拡張）で歩行方策を学習（要サーバー、RL_ARGS で引数指定。例: RL_ARGS="--total-timesteps 200000 --export-onnx"）
 	uv run --project $(TOOLS_PROJ) --group rl python $(TOOLS_PROJ)/rl/train_ppo.py $(RL_ARGS)

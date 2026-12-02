@@ -90,6 +90,14 @@ public sealed class BodyModel(RobotType type)
     /// <summary>確定済みの転倒状態。</summary>
     public FallState FallState { get; private set; }
 
+    /// <summary>FatProxy モードなど物理転倒を扱わない環境向けに、転倒状態を直立へ固定する。</summary>
+    public void ForceUpright()
+    {
+        FallState = FallState.Upright;
+        _pending = null;
+        _pendingCount = 0;
+    }
+
     /// <summary>加速度を一度でも受信したか。</summary>
     public bool HasAccel => _hasAccel;
 

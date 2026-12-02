@@ -57,6 +57,7 @@ RCSS3D（RoboCup 3D Soccer Simulation）エージェントに機械学習・最�
    - **実装済み（Issue #23）**: 学習は `src/tools/rl/`（`make rl-train`）、推論は `OnnxWalkSkill`（`--walk-onnx <path>`）。詳細は下記「5. PPO + ONNX 歩行パイプライン」。
 3. **パターン C（FatProxy 上での戦術学習）**
    - `--fat-proxy` を有効にした複数エージェントを戦術評価ループで回し、フォーメーション係数（CMA-ES）または上位行動選択モデル（MARL → ONNX）を学習する。
+   - **実装済み（Issue #24、CMA-ES 側）**: `src/tools/tactics/`（`make tactics-cmaes` / `make tactics-compare`）。詳細は下記「6. FatProxy 戦術・フォーメーション最適化」。
 
 ---
 
@@ -93,3 +94,37 @@ make agent AGENT_ARGS="--soccer --walk-onnx runs/rl/ppo/walk_policy.onnx"   # .N
 ### 5.3 テスト用フィクスチャ
 
 `src/agents/Rcss3d.Agent.Tests/Fixtures/*.onnx`（各数 KB）は `make rl-fixtures` で再生成する（乱数重みの極小モデル、常に 0.5 / NaN を返すモデル、出力次元が契約違反のモデル）。
+
+---
+
+## 6. FatProxy 戦術・フォーメーション最適化（`src/tools/tactics/` ⇔ `TacticsParameters`）
+
+チーム戦術係数（`--tactics-params <json>`）を、`--fat-proxy` の 3vs3〜11vs11 自己対戦で CMA-ES 最適化する。依存は既存の `--group cmaes`（`cma`）のみ。
+
+### 6.1 使い方
+```bash
+make agent-build && make server-fast     # 事前にエージェントのビルドとサーバー起動
+make tactics-cmaes TACTICS_ARGS="--generations 10 --players 3 --duration 45 --opponent-mode selfplay --swap-sides"
+make tactics-compare TACTICS_ARGS="--left-params runs/tactics/best_params.json --matches 4"   # 右未指定は既定値と対戦
+make agent AGENT_ARGS="--soccer --fat-proxy --tactics-params runs/tactics/best_params.json"
+```
+- 成果物は `runs/tactics/`（`generations.jsonl` / `best_params.json` / `summary.json`、CMA-ES 側と同形式）。`compare --out report.json` で比較レポートを保存できる。
+- `--opponent-mode fixed`（既定）は相手をベースライン固定、`selfplay` は世代の最良が相手に勝ち越したら相手を更新する（スコアは世代間で比較不能になる）。`--swap-sides` は左右入れ替え戦も行って平均する。
+- `--no-fat-proxy` で通常モード（関節制御）、`--proxy-mode direct` で既存の外部 FatProxy（`--agent-port`）へ直結する。
+
+### 6.2 探索する 16 パラメータ（`space.py`、`TacticsParameters.cs` と一致）
+| グループ | キー（既定値 / 範囲） |
+| --- | --- |
+| 基準位置オフセット (m) | `defenderBaseXOffset` / `supporterBaseXOffset` / `forwardBaseXOffset`（0 / −3〜3） |
+| ボール追従比率 | `defenderShiftX` 0.5, `defenderShiftY` 0.35, `supporterShiftX` 0.65, `supporterShiftY` 0.45, `forwardShiftX` 0.8, `forwardShiftY` 0.4（X は 0〜1.2、Y は 0〜1）、`goalkeeperShiftY` 0.1（0〜0.5） |
+| チェイサー選出 | `fallenPenalty` 3.0（0〜10） |
+| シュート・パス判定 | `laneBlockRadius` 0.8（0.2〜2.5）、`shotBlockCheckDistance` 4.0（1〜12）、`passMinDistance` 1.5（0.5〜5）、`passMaxDistance` 8.0（3〜15）、`passMinAdvance` 1.0（−2〜5） |
+
+`decode` は `passMinDistance < passMaxDistance` を満たすよう補正する（.NET 側のクロス検証エラー防止）。
+
+### 6.3 ビルトイン FatProxy ブリッジ（`fat_proxy.py`）
+同梱の `rcssserver3d` には外部 FatProxy がないため、`FatProxyBridge` がエージェント接続ごとにサーバー（3100）へ中継し、`(proxy dash|kick ...)` だけを解釈して差し替える。
+- `dash`（前後・左右は % [−100, 100]、旋回は胴体基準の目標方向 deg）: モニター（3200）の最新位置から 20 ms 後の姿勢を計算して `(agent ... (move x y z yaw))` を送る。
+- `kick`（強さ [0, 10]、胴体基準の方向 deg、仰角 deg）: ボールが 0.6 m 以内でクールダウン外のときだけ `(ball (pos ...) (vel ...))` で初速を与える。右チームはチーム基準の向きを +180° してサーバー座標へ変換する。
+- 簡易モデルであり物理的な歩行・キックの再現ではない。戦術係数の相対比較用で、実機の挙動とは差がある。
+- 適応度（`evaluator.py`）は得点差を主軸に、平均ボール x・敵陣滞在率・ゴール接近度で 0-0 でも勾配を与える（左チーム視点、`FitnessWeights` で重み調整）。
