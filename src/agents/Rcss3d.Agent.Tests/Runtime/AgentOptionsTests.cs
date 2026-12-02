@@ -72,6 +72,31 @@ public static class AgentOptionsTests
         }
     }
 
+    public class パラメータJSONのCLI引数
+    {
+        [Fact]
+        public void 三種のパラメータファイルと書き出し対象を読み取る()
+        {
+            var o = AgentOptions.Parse(["--walk-params", "w.json", "--kick-params", "k.json", "--getup-params", "g.json", "--dump-default-params", "kick"]);
+
+            o.WalkParamsPath.ShouldBe("w.json");
+            o.KickParamsPath.ShouldBe("k.json");
+            o.GetUpParamsPath.ShouldBe("g.json");
+            o.DumpDefaultParams.ShouldBe("kick");
+        }
+
+        [Fact]
+        public void 未指定なら全て既定動作のnullになる()
+        {
+            var o = AgentOptions.Parse([]);
+
+            o.WalkParamsPath.ShouldBeNull();
+            o.KickParamsPath.ShouldBeNull();
+            o.GetUpParamsPath.ShouldBeNull();
+            o.DumpDefaultParams.ShouldBeNull();
+        }
+    }
+
     public class 不正なCLI引数を拒否する
     {
         public static TheoryData<string[]> InvalidArguments { get; } = new()
@@ -86,6 +111,9 @@ public static class AgentOptionsTests
             { ["--walk", "0", "nan", "0"] },
             { ["--walk", "0", "0"] },
             { ["--port"] },
+            { ["--walk-params"] },
+            { ["--kick-params", " "] },
+            { ["--dump-default-params", "arm"] },
             { ["--unknown"] },
         };
 

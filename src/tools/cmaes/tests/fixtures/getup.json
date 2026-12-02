@@ -1,0 +1,18 @@
+{
+  "zeroMoveTime": 0.4,
+  "zeroSettleTime": 0.3,
+  "finalHoldTime": 0.4,
+  "motionTimeScale": 1,
+  "crouchTime": 0.35,
+  "midStandTime": 0.4,
+  "standTime": 0.4,
+  "crouchHipPitchDeg": 55,
+  "crouchKneeDeg": -90,
+  "crouchAnklePitchDeg": 48,
+  "crouchArmPitchDeg": 60,
+  "midHipPitchDeg": 20,
+  "midKneeDeg": -35,
+  "midAnklePitchDeg": 20,
+  "midArmPitchDeg": 20,
+  "gain": 0.7
+}

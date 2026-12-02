@@ -26,30 +26,32 @@ public static class KickMotions
     /// </summary>
     /// <param name="robotType">NAO 異種タイプ（0〜4）。</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="robotType"/> が 0〜4 の範囲外。</exception>
-    public static IReadOnlyList<KeyframeSlot> BasicKick(int robotType)
+    /// <param name="parameters">キックのパラメータ。<c>null</c> ならタイプ別の既定値（<see cref="KickParameters.ForRobotType"/>）。</param>
+    public static IReadOnlyList<KeyframeSlot> BasicKick(int robotType, KickParameters? parameters = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(robotType);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(robotType, 4);
 
+        var p = parameters ?? KickParameters.ForRobotType(robotType);
         var stance = StancePose(robotType);
-        var (lean, kick) = FcpKick(robotType);
+        var (lean, kick) = FcpKick(robotType, p);
 
         // 蹴り出し後は支持脚を伸ばしたまま蹴り足だけを先に畳み、両足支持に戻してから中腰へ落とす。
         var retract = new Dictionary<string, double>
         {
             ["rlj1"] = 0.0, ["rlj2"] = 0.0,
-            ["rlj3"] = 40.0, ["rlj4"] = -80.0, ["rlj5"] = 40.0,
+            ["rlj3"] = p.RetractHipPitchDeg, ["rlj4"] = p.RetractKneeDeg, ["rlj5"] = p.RetractAnklePitchDeg,
             ["llj3"] = 20.0, ["llj4"] = -40.0, ["llj5"] = 20.0,
             ["raj2"] = stance["raj2"],
         };
         return
         [
-            new KeyframeSlot(PrepareTime, stance),
+            new KeyframeSlot(p.PrepareTime, stance),
             lean,
             kick,
-            new KeyframeSlot(RetractTime, retract),
-            new KeyframeSlot(RecoverTime, stance),
-            new KeyframeSlot(FinalHoldTime, stance),
+            new KeyframeSlot(p.RetractTime, retract),
+            new KeyframeSlot(p.RecoverTime, stance),
+            new KeyframeSlot(p.FinalHoldTime, stance),
         ];
     }
 
@@ -80,46 +82,33 @@ public static class KickMotions
         return pose;
     }
 
-    /// <summary>FCP <c>Kick_Motion.xml</c> の踏み込み・蹴り出しスロットをタイプ別に作る（FCP 関節 ID → 知覚器名）。</summary>
-    private static (KeyframeSlot Lean, KeyframeSlot Kick) FcpKick(int robotType)
+    /// <summary>FCP <c>Kick_Motion.xml</c> の踏み込み・蹴り出しスロットをパラメータから作る（FCP 関節 ID → 知覚器名）。</summary>
+    private static (KeyframeSlot Lean, KeyframeSlot Kick) FcpKick(int robotType, KickParameters p)
     {
-        // 共通値は r0。差分: r1/r2/r3 は踏み込みの右足首ピッチ、r3 は蹴り出しで右肩ロールを開く、
-        // r4 は踏み込みが短く深く（左股関節ピッチは前姿勢を維持）、蹴り出しで右股関節を大きく振り上げる。
         var lean = new Dictionary<string, double>
         {
-            [Id(5)] = robotType == 4 ? -5.0 : -10.0,
-            [Id(7)] = 65.0,
-            [Id(8)] = robotType == 4 ? -70.0 : -60.0,
-            [Id(9)] = robotType == 4 ? -130.0 : -115.0,
-            [Id(10)] = 60.0,
-            [Id(11)] = robotType switch { 1 => 0.0, 2 => 25.0, 3 => -5.0, 4 => 30.0, _ => 10.0 },
+            [Id(5)] = p.LeanKickHipRollDeg,
+            [Id(7)] = p.LeanKickHipPitchDeg,
+            [Id(8)] = p.LeanSupportKneeDeg,
+            [Id(9)] = p.LeanKickKneeDeg,
+            [Id(10)] = p.LeanSupportAnklePitchDeg,
+            [Id(11)] = p.LeanKickAnklePitchDeg,
+            [Id(6)] = p.LeanSupportHipPitchDeg,
         };
-        if (robotType != 4)
-        {
-            lean[Id(6)] = 40.0;
-        }
 
         var kick = new Dictionary<string, double>
         {
-            [Id(3)] = -45.0,
-            [Id(6)] = -25.0,
-            [Id(7)] = robotType == 4 ? 100.0 : 80.0,
+            [Id(3)] = p.SwingHipYawDeg,
+            [Id(6)] = p.SwingSupportHipPitchDeg,
+            [Id(7)] = p.SwingHipPitchDeg,
             [Id(8)] = 0.0,
-            [Id(9)] = 0.0,
-            [Id(10)] = 30.0,
+            [Id(9)] = p.SwingKneeDeg,
+            [Id(10)] = p.SwingSupportAnklePitchDeg,
+            [Id(11)] = p.SwingAnklePitchDeg,
+            [Id(17)] = p.SwingArmRollDeg,
         };
-        if (robotType == 3)
-        {
-            kick[Id(17)] = 40.0;
-        }
-        if (robotType == 4)
-        {
-            kick[Id(11)] = 25.0;
-        }
 
-        return (
-            new KeyframeSlot(robotType == 4 ? 0.18 : 0.22, lean),
-            new KeyframeSlot(robotType == 4 ? 0.10 : 0.12, kick));
+        return (new KeyframeSlot(p.LeanTime, lean), new KeyframeSlot(p.SwingTime, kick));
     }
 
     /// <summary>FCP の関節 ID（<c>Robot.MAP_PERCEPTOR_TO_INDEX</c>）を知覚器名へ変換する。</summary>

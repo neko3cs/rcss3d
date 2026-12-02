@@ -4,6 +4,7 @@ using Rcss3d.Agent.Decision;
 using Rcss3d.Agent.Drawing;
 using Rcss3d.Agent.Model;
 using Rcss3d.Agent.Runtime;
+using Rcss3d.Agent.Skill;
 
 // エントリポイント: 引数解析 → シグナル登録 → AgentRuntime 実行。終了コードは 0=正常, 1=接続エラー, 2=引数エラー。
 AgentOptions options;
@@ -15,6 +16,31 @@ catch (ArgumentException ex)
 {
     Console.Error.WriteLine(ex.Message);
     Console.Error.WriteLine(AgentOptions.Usage);
+    return 2;
+}
+
+SkillTuning tuning;
+try
+{
+    var typeId = options.RobotType ?? 0;
+    if (options.DumpDefaultParams is { } dump)
+    {
+        Console.Out.WriteLine(dump switch
+        {
+            "walk" => SkillParameterFiles.ToJson(WalkParameters.ForRobotType(typeId)),
+            "kick" => SkillParameterFiles.ToJson(KickParameters.ForRobotType(typeId)),
+            _ => SkillParameterFiles.ToJson(new GetUpParameters()),
+        });
+        return 0;
+    }
+    tuning = new SkillTuning(
+        options.WalkParamsPath is { } walkPath ? SkillParameterFiles.Load(walkPath, WalkParameters.ForRobotType(typeId)) : null,
+        options.KickParamsPath is { } kickPath ? SkillParameterFiles.Load(kickPath, KickParameters.ForRobotType(typeId)) : null,
+        options.GetUpParamsPath is { } getUpPath ? SkillParameterFiles.Load(getUpPath, new GetUpParameters()) : null);
+}
+catch (SkillParameterException ex)
+{
+    Console.Error.WriteLine(ex.Message);
     return 2;
 }
 
@@ -42,11 +68,11 @@ if (options.Soccer)
         var home = Formation.KickOffPosition(options.Unum);
         options = options with { BeamX = home.X, BeamY = home.Y, BeamRotation = 0.0 };
     }
-    decisionMaker = new SoccerDecisionMaker(robotType, unum: options.Unum);
+    decisionMaker = new SoccerDecisionMaker(robotType, unum: options.Unum, tuning: tuning);
 }
 else
 {
-    decisionMaker = new BasicDecisionMaker(robotType, options.FallTest, options.Walk);
+    decisionMaker = new BasicDecisionMaker(robotType, options.FallTest, options.Walk, tuning);
 }
 var runtime = new AgentRuntime(options, decisionMaker, log, drawer);
 try

@@ -7,7 +7,7 @@ namespace Rcss3d.Agent.Skill;
 /// 角度は deg・内部表現。既定値は FCP <c>Step</c>（脚長の 80% の中腰・股関節幅の 1.15 倍の足幅）と
 /// UT <c>utwalk</c>（重心横揺れ 20〜25 mm・遊脚高さ 20〜30 mm・ステップ 0.3〜0.38 s）を目安にした。
 /// </summary>
-public sealed record WalkParameters
+public sealed record WalkParameters : ISkillParameters
 {
     /// <summary>標準タイプ（0/2/4）の脚長（股関節→足首の上下距離、m）。歩幅のスケーリング基準。</summary>
     public const double StandardLegLength = 0.22;
