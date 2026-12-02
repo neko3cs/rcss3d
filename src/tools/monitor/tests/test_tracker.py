@@ -123,3 +123,11 @@ def test_nan_and_unknown_tags_are_tolerated():
     t.feed("((time nan)(unknown_key 1 2 3))(RSG 0 1)((nd Mystery (foo bar) (nd) ()))")
     assert t.time is not None and math.isnan(t.time)
     assert t.ball_position() is None
+
+
+def test_rds_before_rsg_does_not_set_has_scene():
+    t = MonitorTracker()
+    t.feed("((time 0.02))(RDS 0 1)((nd(nd StaticMesh)))")
+    assert not t.has_scene
+    t.feed(rsg(FIELD, BALL))
+    assert t.has_scene

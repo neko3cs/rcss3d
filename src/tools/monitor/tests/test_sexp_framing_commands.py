@@ -75,6 +75,9 @@ def test_agent_command_pos_only_and_with_rot():
         lambda: ball_command((0, 0, 0, 0)),
         lambda: play_mode_command("Play On"),
         lambda: play_mode_command(""),
+        lambda: ball_command((float("nan"), 0, 0)),
+        lambda: ball_command((0, 0, 0), (float("inf"), 0, 0)),
+        lambda: agent_command(1, "Left", (0, 0, 0), rot=float("-inf")),
     ],
 )
 def test_invalid_commands_rejected(call):

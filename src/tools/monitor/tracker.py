@@ -105,7 +105,8 @@ class MonitorTracker:
             if exprs[1][0] == "RSG":
                 self.roots = Node()
             self._apply_scene(exprs[2])
-            self.has_scene = True
+            if exprs[1][0] == "RSG":
+                self.has_scene = True
         self.messages += 1
 
     def _apply_header(self, expr: SExp) -> None:
