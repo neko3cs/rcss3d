@@ -108,6 +108,10 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
     {
         var perception = _parser.Parse(raw);
         _body.Update(perception);
+        if (options.FatProxy)
+        {
+            _body.ForceUpright();
+        }
         _world.Update(perception, _body);
 
         // beam 可能モード（BeforeKickOff / Goal_*）に入った時点で beam し、転倒中なら再 beam する（仕様 §1.5）。

@@ -1,0 +1,144 @@
+import json
+
+import pytest
+
+pytest.importorskip("cma")
+
+from tactics.evaluator import MatchMetrics  # noqa: E402
+from tactics.match_runner import MatchConfig, ServerMatchRunner  # noqa: E402
+from tactics.optimizer import TacticsOptimizerConfig, compare_tactics, optimize_tactics  # noqa: E402
+from tactics.run_tactics import build_parser  # noqa: E402
+from tactics.space import TACTICS_SPACE as S  # noqa: E402
+
+TARGET = 0.7
+
+
+def closeness(params) -> float:
+    unit = S.encode(params)
+    return -sum((u - TARGET) ** 2 for u in unit)
+
+
+class FakeRunner:
+    """既知の最適点（単位空間の 0.7）に近いほど強い疑似対戦。強さの差が左チームの得点差に出る。"""
+
+    def __init__(self):
+        self.calls = 0
+
+    def run_match(self, left, right):
+        self.calls += 1
+        diff = closeness(left) - closeness(right)
+        goals = round(max(-3.0, min(3.0, diff * 4)))
+        attack = 0.5 + max(-0.4, min(0.4, diff))
+        return MatchMetrics(max(goals, 0), max(-goals, 0), 5.0 * diff, attack, 15.0 - 5.0 * attack, 45.0, 100,
+                            defense_ratio=1.0 - attack, min_ball_to_own_goal=15.0 - 5.0 * (1.0 - attack))
+
+
+def quiet(_):
+    pass
+
+
+def logs(out):
+    return [json.loads(line) for line in (out / "generations.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+def test_fixed_opponent_improves_and_writes_artifacts(tmp_path):
+    runner = FakeRunner()
+    config = TacticsOptimizerConfig(generations=12, popsize=8, seed=3, output_dir=tmp_path)
+    result = optimize_tactics(runner, S, S.initial_unit(), config, log=quiet)
+    assert result.best_score > result.baseline_score
+    assert closeness(result.best_params) > closeness(S.defaults())
+    S.validate_params(result.best_params)
+    for name in ("generations.jsonl", "best_params.json", "summary.json"):
+        assert (tmp_path / name).exists()
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert summary["opponent_mode"] == "fixed" and summary["generations"] == result.generations
+    events = [r["event"] for r in logs(tmp_path)]
+    assert events[0] == "baseline" and events[-1] == "result" and events.count("generation") == result.generations
+    assert S.load_params(tmp_path / "best_params.json") == pytest.approx(result.best_params)
+
+
+def test_selfplay_updates_opponent_and_swap_sides_doubles_matches(tmp_path):
+    runner = FakeRunner()
+    config = TacticsOptimizerConfig(generations=5, popsize=6, seed=2, opponent_mode="selfplay", swap_sides=True,
+                                    output_dir=tmp_path)
+    result = optimize_tactics(runner, S, S.initial_unit(), config, log=quiet)
+    assert result.opponent_updates >= 1
+    assert result.matches == result.evaluations * 2 == runner.calls
+    assert result.best_score > 0
+    assert closeness(result.best_params) > closeness(S.defaults())
+
+
+class LosingRunner:
+    """常に左チームが劣位（0-1 の敗戦・自陣側にボールが偏る）になる疑似対戦。"""
+
+    def __init__(self, left_score=0, right_score=1):
+        self.left_score, self.right_score = left_score, right_score
+
+    def run_match(self, left, right):
+        return MatchMetrics(self.left_score, self.right_score, -3.0, 0.3, 14.0, 45.0, 100,
+                            defense_ratio=0.7, min_ball_to_own_goal=5.0)
+
+
+@pytest.mark.parametrize("scores", [(0, 0), (0, 1)])
+def test_selfplay_does_not_update_opponent_on_draw_or_loss(scores):
+    config = TacticsOptimizerConfig(generations=3, popsize=4, seed=1, opponent_mode="selfplay")
+    result = optimize_tactics(LosingRunner(*scores), S, S.initial_unit(), config, log=quiet)
+    assert result.opponent_updates == 0
+
+
+def test_ipop_restart_and_stagnation():
+    config = TacticsOptimizerConfig(generations=4, popsize=4, restarts=1, stagnation_gens=2, seed=1)
+    result = optimize_tactics(FakeRunner(), S, S.initial_unit(), config, log=quiet)
+    assert result.runs == 2 and len(result.stopped_by) == 2
+
+
+def test_swap_side_scores_are_symmetric_for_equal_params():
+    runner = FakeRunner()
+    cfg = TacticsOptimizerConfig(generations=1, popsize=4, swap_sides=True)
+    r = optimize_tactics(runner, S, S.initial_unit(), cfg, log=quiet)
+    assert r.baseline_score == pytest.approx(0.0)  # 互角の試合はゼロサム対称な適応度で 0
+
+
+def test_compare_tactics_with_swap():
+    good = S.decode([TARGET] * S.dim)
+    report = compare_tactics(FakeRunner(), good, S.defaults(), matches=4, swap_sides=True, log=quiet)
+    assert report["matches"] == 4 and report["wins"] == 4 and report["losses"] == 0
+    assert [m["swapped"] for m in report["per_match"]] == [False, True, False, True]
+    assert report["mean_attack_ratio"] > 0.5 and report["mean_fitness"] > 0
+    flat = compare_tactics(FakeRunner(), S.defaults(), S.defaults(), matches=2, log=quiet)
+    assert flat["draws"] == 2
+    with pytest.raises(ValueError):
+        compare_tactics(FakeRunner(), good, good, matches=0)
+
+
+def test_config_validation():
+    with pytest.raises(ValueError):
+        TacticsOptimizerConfig(opponent_mode="x")
+    with pytest.raises(ValueError):
+        MatchConfig(players_per_team=12)
+    with pytest.raises(ValueError):
+        MatchConfig(proxy_mode="x")
+
+
+def test_cli_parsing():
+    p = build_parser()
+    a = p.parse_args(["optimize", "--generations", "3", "--popsize", "6", "--opponent-mode", "selfplay", "--swap-sides",
+                      "--players", "11", "--duration", "60", "--no-fat-proxy", "--proxy-mode", "direct",
+                      "--init-mode", "random", "--restarts", "1", "--stagnation-gens", "2", "--out-dir", "o"])
+    assert (a.command, a.generations, a.popsize, a.opponent_mode, a.swap_sides, a.players, a.duration) == (
+        "optimize", 3, 6, "selfplay", True, 11, 60.0)
+    assert a.no_fat_proxy and a.proxy_mode == "direct" and a.restarts == 1
+    c = p.parse_args(["compare", "--matches", "4", "--no-swap-sides", "--out", "r.json"])
+    assert (c.command, c.matches, c.swap_sides) == ("compare", 4, False) and c.left_params is None
+    assert p.parse_args(["compare"]).swap_sides is True
+    with pytest.raises(SystemExit):
+        p.parse_args([])
+
+
+def test_server_runner_build_command(tmp_path):
+    cfg = MatchConfig(agent_cmd=["agent"], host="h")
+    cmd = ServerMatchRunner(cfg).build_command("T", 3, tmp_path / "p.json", 4000)
+    assert cmd[:1] == ["agent"] and "--fat-proxy" in cmd and cmd[cmd.index("--port") + 1] == "4000"
+    assert "--tactics-params" in cmd and "--soccer" in cmd
+    plain = ServerMatchRunner(MatchConfig(agent_cmd=["agent"], fat_proxy=False)).build_command("T", 1, tmp_path / "p.json", 1)
+    assert "--fat-proxy" not in plain

@@ -20,6 +20,7 @@ catch (ArgumentException ex)
 }
 
 SkillTuning tuning;
+TacticsParameters tactics;
 OnnxWalkSkill? onnxWalk = null;
 try
 {
@@ -30,6 +31,7 @@ try
         {
             "walk" => SkillParameterFiles.ToJson(WalkParameters.ForRobotType(typeId)),
             "kick" => SkillParameterFiles.ToJson(KickParameters.ForRobotType(typeId)),
+            "tactics" => SkillParameterFiles.ToJson(TacticsParameters.Default),
             _ => SkillParameterFiles.ToJson(new GetUpParameters()),
         });
         return 0;
@@ -40,6 +42,9 @@ try
         options.KickParamsPath is { } kickPath ? SkillParameterFiles.Load(kickPath, KickParameters.ForRobotType(typeId)) : null,
         options.GetUpParamsPath is { } getUpPath ? SkillParameterFiles.Load(getUpPath, new GetUpParameters()) : null,
         onnxWalk);
+    tactics = options.TacticsParamsPath is { } tacticsPath
+        ? SkillParameterFiles.Load(tacticsPath, TacticsParameters.Default)
+        : TacticsParameters.Default;
 }
 catch (Exception ex) when (ex is SkillParameterException or OnnxWalkException)
 {
@@ -74,7 +79,7 @@ if (options.Soccer)
         var home = Formation.KickOffPosition(options.Unum);
         options = options with { BeamX = home.X, BeamY = home.Y, BeamRotation = 0.0 };
     }
-    decisionMaker = new SoccerDecisionMaker(robotType, unum: options.Unum, tuning: tuning);
+    decisionMaker = new SoccerDecisionMaker(robotType, unum: options.Unum, tuning: tuning, tactics: tactics);
 }
 else
 {

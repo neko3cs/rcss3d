@@ -124,6 +124,54 @@ public static class BodyModelTests
         }
     }
 
+    public class 転倒状態を直立へ固定する
+    {
+        [Fact]
+        public void Unknownの初期状態から直立にする()
+        {
+            var body = new BodyModel(RobotType.Nao());
+            body.FallState.ShouldBe(FallState.Unknown);
+
+            body.ForceUpright();
+
+            body.FallState.ShouldBe(FallState.Upright);
+            body.FallState.IsFallen.ShouldBeFalse();
+        }
+
+        [Fact]
+        public void 転倒が確定していても直立にする()
+        {
+            var body = FallenBackBody();
+            body.FallState.ShouldBe(FallState.FallenBack);
+
+            body.ForceUpright();
+
+            body.FallState.ShouldBe(FallState.Upright);
+            body.FallState.IsFallen.ShouldBeFalse();
+        }
+
+        [Fact]
+        public void 進行中の転倒判定カウンタもリセットする()
+        {
+            // 仰向けの候補が確定の 1 サイクル手前まで続いた状態（まだ Unknown）。
+            var body = BodyAfter(BodyModel.ConfirmCycles - 1, 0, 9.8, 0.3);
+            body.FallState.ShouldBe(FallState.Unknown);
+
+            body.ForceUpright();
+
+            // カウンタが残っていれば次の 1 サイクルで FallenBack に確定してしまう。
+            body.Update(Acc(0, 9.8, 0.3));
+            body.FallState.ShouldBe(FallState.Upright);
+
+            // リセット後は確定サイクル数を改めて満たして初めて転倒とみなす。
+            for (var i = 1; i < BodyModel.ConfirmCycles; i++)
+            {
+                body.Update(Acc(0, 9.8, 0.3));
+            }
+            body.FallState.ShouldBe(FallState.FallenBack);
+        }
+    }
+
     public class 受信した関節角を現在姿勢へ反映する
     {
         [Fact]
