@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import math
 from typing import Iterable
 
 TEAMS = ("Left", "Right")
 
 
 def _num(value: float) -> str:
-    return format(float(value), ".10g")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"value must be finite, got {value!r}")
+    return format(number, ".10g")
 
 
 def _vec(values: Iterable[float], size: int, name: str) -> str:

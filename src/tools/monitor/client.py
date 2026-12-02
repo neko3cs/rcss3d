@@ -31,6 +31,9 @@ class MonitorClient:
         sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self._sock = sock
+        self._decoder = FrameDecoder()
+        self._pending.clear()
+        self.tracker = MonitorTracker()
         return self
 
     def close(self) -> None:
@@ -46,7 +49,8 @@ class MonitorClient:
 
     # ---- 送信 -----------------------------------------------------------------
     def send(self, text: str) -> None:
-        assert self._sock is not None, "not connected"
+        if self._sock is None:
+            raise RuntimeError("not connected")
         self._sock.sendall(encode_frame(text))
 
     def set_ball(self, pos: Iterable[float], vel: Iterable[float] = (0.0, 0.0, 0.0)) -> None:
@@ -61,7 +65,8 @@ class MonitorClient:
     # ---- 受信 -----------------------------------------------------------------
     def read_message(self, timeout: float | None = None) -> str:
         """次のメッセージ文字列を 1 つ返す。タイムアウト時は TimeoutError。"""
-        assert self._sock is not None, "not connected"
+        if self._sock is None:
+            raise RuntimeError("not connected")
         self._sock.settimeout(self.timeout if timeout is None else timeout)
         while not self._pending:
             try:
@@ -82,12 +87,12 @@ class MonitorClient:
         """条件を満たすまで受信し続ける。`timeout` は実時間（秒）。"""
         deadline = time.monotonic() + timeout
         while True:
+            if predicate(self.tracker):
+                return self.tracker
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("condition not met before timeout")
             self.poll(min(remaining, self.timeout))
-            if predicate(self.tracker):
-                return self.tracker
 
     def wait_for_scene(self, timeout: float = 10.0) -> MonitorTracker:
         """初回 RSG を受信してシーングラフが使える状態になるまで待つ。"""

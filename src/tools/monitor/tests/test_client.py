@@ -72,3 +72,39 @@ def test_client_timeout_and_close_detection():
         with pytest.raises(TimeoutError):
             client.poll()
     server.join()
+
+
+def test_wait_until_returns_immediately_when_already_satisfied():
+    server = FakeMonitorServer([])  # 何も送らない: 受信待ちすれば TimeoutError になる
+    with MonitorClient("127.0.0.1", server.port, timeout=0.2) as client:
+        assert client.wait_until(lambda t: True, timeout=0.2) is client.tracker
+    server.join()
+
+
+def test_send_and_read_before_connect_raise_runtime_error():
+    client = MonitorClient("127.0.0.1", 1)
+    with pytest.raises(RuntimeError, match="not connected"):
+        client.send("(x)")
+    with pytest.raises(RuntimeError, match="not connected"):
+        client.read_message()
+
+
+def test_reconnect_resets_decoder_pending_and_tracker():
+    first = FakeMonitorServer(["((time 5))"])
+    client = MonitorClient("127.0.0.1", first.port, timeout=2)
+    client.connect()
+    client.poll(2)
+    assert client.tracker.time == 5.0
+    client._decoder.feed(b"\x00\x00\x00\x09(partial")  # 中途半端な受信データ
+    client._pending.append("(stale)")
+    client.close()
+    first.join()
+
+    second = FakeMonitorServer(["((time 1))"])
+    client.port = second.port
+    client.connect()
+    assert client.tracker.time is None and client._pending == []
+    client.poll(2)
+    assert client.tracker.time == 1.0
+    client.close()
+    second.join()
