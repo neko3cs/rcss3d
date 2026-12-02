@@ -68,6 +68,24 @@ def test_selfplay_updates_opponent_and_swap_sides_doubles_matches(tmp_path):
     assert closeness(result.best_params) > closeness(S.defaults())
 
 
+class LosingRunner:
+    """常に左チームが劣位（0-1 の敗戦・自陣側にボールが偏る）になる疑似対戦。"""
+
+    def __init__(self, left_score=0, right_score=1):
+        self.left_score, self.right_score = left_score, right_score
+
+    def run_match(self, left, right):
+        return MatchMetrics(self.left_score, self.right_score, -3.0, 0.3, 14.0, 45.0, 100,
+                            defense_ratio=0.7, min_ball_to_own_goal=5.0)
+
+
+@pytest.mark.parametrize("scores", [(0, 0), (0, 1)])
+def test_selfplay_does_not_update_opponent_on_draw_or_loss(scores):
+    config = TacticsOptimizerConfig(generations=3, popsize=4, seed=1, opponent_mode="selfplay")
+    result = optimize_tactics(LosingRunner(*scores), S, S.initial_unit(), config, log=quiet)
+    assert result.opponent_updates == 0
+
+
 def test_ipop_restart_and_stagnation():
     config = TacticsOptimizerConfig(generations=4, popsize=4, restarts=1, stagnation_gens=2, seed=1)
     result = optimize_tactics(FakeRunner(), S, S.initial_unit(), config, log=quiet)
@@ -78,7 +96,7 @@ def test_swap_side_scores_are_symmetric_for_equal_params():
     runner = FakeRunner()
     cfg = TacticsOptimizerConfig(generations=1, popsize=4, swap_sides=True)
     r = optimize_tactics(runner, S, S.initial_unit(), cfg, log=quiet)
-    assert r.baseline_score == pytest.approx(10.0 * 0 + 0.15 * 0 + 1.5 * 0.5 + 0.1 * (15.0 - 12.5) / 15.0)
+    assert r.baseline_score == pytest.approx(0.0)  # 互角の試合はゼロサム対称な適応度で 0
 
 
 def test_compare_tactics_with_swap():

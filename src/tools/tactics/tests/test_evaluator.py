@@ -20,7 +20,19 @@ def test_territory_breaks_ties_in_scoreless_draw():
 
 def test_evaluate_formula():
     w = FitnessWeights(score_diff=2.0, ball_x_mean=1.0, attack_ratio=1.0, goal_proximity=3.0)
-    assert evaluate_match(m(left=2, right=1, bx=3.0, attack=0.5, dist=7.5), w) == pytest.approx(2 + 3 + 0.5 + 1.5)
+    # defense=1-0.8=0.2 → attack_edge=0.6、own_goal=15（未計測）→ proximity_edge=(15-7.5)/15=0.5
+    x = m(left=2, right=1, bx=3.0, attack=0.8, dist=7.5)
+    assert evaluate_match(x, w) == pytest.approx(2 * 1 + 1.0 * 3.0 + 1.0 * 0.6 + 3.0 * 0.5)
+
+
+def test_even_match_is_zero():
+    assert evaluate_match(m(attack=0.5, dist=12.5, defense_ratio=0.5, min_ball_to_own_goal=12.5)) == pytest.approx(0.0)
+
+
+def test_evaluate_is_zero_sum_under_inversion():
+    samples = metrics_from_ball_samples([(5.0, 0.0), (-10.0, 2.0), (-2.0, 1.0), (12.0, -3.0)], 1, 2, 10.0)
+    for x in (samples, m(left=1, bx=2.0, attack=0.8, dist=4.0), m(right=2, bx=-3.0, attack=0.2, dist=14.0)):
+        assert evaluate_match(invert_metrics(x)) == pytest.approx(-evaluate_match(x))
 
 
 def test_invert_metrics():

@@ -37,13 +37,19 @@ class FitnessWeights:
 
 
 def evaluate_match(metrics: MatchMetrics, weights: FitnessWeights = FitnessWeights()) -> float:
-    """得点差を主軸に、敵陣支配度（平均ボール x・敵陣滞在率・ゴール接近度）で 0-0 でも勾配を与える。"""
-    proximity = (FIELD_HALF_LENGTH - metrics.min_ball_to_opp_goal) / FIELD_HALF_LENGTH
+    """得点差を主軸に、敵陣支配度で 0-0 でも勾配を与える。互角 = 0、優位 > 0、劣位 < 0 のゼロサム対称
+    （`evaluate_match(invert_metrics(m)) == -evaluate_match(m)`）。"""
+    defense = metrics.defense_ratio if metrics.defense_ratio is not None else (1.0 - metrics.attack_ratio)
+    attack_edge = metrics.attack_ratio - defense  # [-1, 1]、互角で 0
+    own_goal = (
+        metrics.min_ball_to_own_goal if metrics.min_ball_to_own_goal is not None else FIELD_HALF_LENGTH
+    )
+    proximity_edge = (own_goal - metrics.min_ball_to_opp_goal) / FIELD_HALF_LENGTH  # 互角で 0
     return (
         weights.score_diff * metrics.score_diff
         + weights.ball_x_mean * metrics.ball_x_mean
-        + weights.attack_ratio * metrics.attack_ratio
-        + weights.goal_proximity * proximity
+        + weights.attack_ratio * attack_edge
+        + weights.goal_proximity * proximity_edge
     )
 
 

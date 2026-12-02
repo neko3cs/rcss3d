@@ -1,7 +1,7 @@
 """戦術パラメータの CMA-ES 自己対戦最適化と、2 パラメータの比較検証。
 
 - 適応度は候補（左）対 相手の試合の `evaluate_match`。`swap_sides` なら左右を入れ替えた試合も行い平均する。
-- `opponent_mode="fixed"`: 相手はベースライン固定。`"selfplay"`: 世代の最良スコアが正なら、その個体を次世代の相手（チャンピオン）へ更新する。
+- `opponent_mode="fixed"`: 相手はベースライン固定。`"selfplay"`: 世代の最良スコアが正（互角 0 や劣位では更新しない）なら、その個体を次世代の相手（チャンピオン）へ更新する。
   selfplay では相手が変わるためスコアは世代間で比較できず、`best_params` は最後に相手を上回ったチャンピオンになる。
 - 成果物は `src/tools/cmaes/optimizer.py` と同形式（`generations.jsonl` / `best_params.json` / `summary.json`）。
 """
@@ -152,7 +152,7 @@ def optimize_tactics(
                 gen_best = max(scores)
                 gen_best_unit = list(candidates[scores.index(gen_best)])
                 if config.opponent_mode == "selfplay":
-                    if gen_best > 0:  # 相手を上回った個体を次世代の相手（チャンピオン）にする
+                    if gen_best > IMPROVEMENT_EPS:  # 相手を上回った個体を次世代の相手（チャンピオン）にする
                         best_score, best_unit = gen_best, gen_best_unit
                         opponent = space.decode(gen_best_unit)
                         result.opponent_updates += 1
