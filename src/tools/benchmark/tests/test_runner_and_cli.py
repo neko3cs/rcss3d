@@ -121,6 +121,8 @@ class _FakeProc:
 
 def test_server_benchmark_runner_two_halves_and_goal_restart():
     agents = [AgentState("Left", 10, (-0.5, 0.0, 0.38), 0.0), AgentState("Right", 10, (0.5, 0.0, 0.38), 0.0)]
+    # ハーフタイムの再 beam 相当: 後半は両チームとも大きく離れた位置から再開する
+    agents_2nd = [AgentState("Left", 10, (-10.0, 3.0, 0.38), 0.0), AgentState("Right", 10, (10.0, -3.0, 0.38), 0.0)]
     frames = [
         {"time": 0.0, "play_mode": "BeforeKickOff", "score_left": 0, "score_right": 0, "ball": (0.0, 0.0, 0.042), "agents": agents},
         # 前半 kickoff settle -> PlayOn -> Goal_Left -> restart -> 前半終了
@@ -135,11 +137,11 @@ def test_server_benchmark_runner_two_halves_and_goal_restart():
         {"time": 11.0, "play_mode": "PlayOn", "score_left": 1, "score_right": 0, "ball": (3.0, 0.0, 0.042), "agents": agents},
         # ハーフタイム settle -> 後半 KickOff_Right -> GameOver で終了
         {"time": 11.0, "play_mode": "BeforeKickOff", "score_left": 1, "score_right": 0, "ball": (0.0, 0.0, 0.042), "agents": agents},
-        {"time": 12.1, "play_mode": "BeforeKickOff", "score_left": 1, "score_right": 0, "ball": (0.0, 0.0, 0.042), "agents": agents},
-        {"time": 12.1, "play_mode": "KickOff_Right", "score_left": 1, "score_right": 0, "ball": (0.0, 0.0, 0.042), "agents": agents},
-        {"time": 12.7, "play_mode": "KickOff_Right", "score_left": 1, "score_right": 0, "ball": (0.0, 0.0, 0.042), "agents": agents},
-        {"time": 15.0, "play_mode": "PlayOn", "score_left": 1, "score_right": 1, "ball": (-4.0, 0.0, 0.042), "agents": agents},
-        {"time": 23.0, "play_mode": "GameOver", "score_left": 1, "score_right": 1, "ball": (0.0, 0.0, 0.042), "agents": agents},
+        {"time": 12.1, "play_mode": "BeforeKickOff", "score_left": 1, "score_right": 0, "ball": (0.0, 0.0, 0.042), "agents": agents_2nd},
+        {"time": 12.1, "play_mode": "KickOff_Right", "score_left": 1, "score_right": 0, "ball": (0.0, 0.0, 0.042), "agents": agents_2nd},
+        {"time": 12.7, "play_mode": "KickOff_Right", "score_left": 1, "score_right": 0, "ball": (0.0, 0.0, 0.042), "agents": agents_2nd},
+        {"time": 15.0, "play_mode": "PlayOn", "score_left": 1, "score_right": 1, "ball": (-4.0, 0.0, 0.042), "agents": agents_2nd},
+        {"time": 23.0, "play_mode": "GameOver", "score_left": 1, "score_right": 1, "ball": (0.0, 0.0, 0.042), "agents": agents_2nd},
         {"time": 23.2, "play_mode": "GameOver", "score_left": 1, "score_right": 1, "ball": (0.0, 0.0, 0.042), "agents": []},
     ]
     fake_client = _FakeMonitorClient(frames)
@@ -155,6 +157,7 @@ def test_server_benchmark_runner_two_halves_and_goal_restart():
     res = runner.run_match(TeamSpec("A"), TeamSpec("B"), 0)
 
     assert res.team_a_score == 1 and res.team_b_score == 1
+    assert res.team_a_repositions == 0 and res.team_b_repositions == 0
     assert "KickOff_Left" in fake_client.modes and "KickOff_Right" in fake_client.modes
     assert len(spawned) == 2 and all(p.terminated for p in spawned)
 

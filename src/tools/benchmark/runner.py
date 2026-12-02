@@ -166,6 +166,7 @@ class ServerBenchmarkRunner:
         client.set_ball(BALL_CENTER)
         client.set_play_mode(kickoff_mode)
         self._wait_sim(client, KICKOFF_SETTLE_S)
+        collector.on_play_reset()
         client.set_play_mode("PlayOn")
 
         t0 = client.tracker.time or 0.0
@@ -192,12 +193,17 @@ class ServerBenchmarkRunner:
                 if not goal_handled:
                     goal_handled = True
                     next_kickoff = "KickOff_Right" if tracker.play_mode == "Goal_Left" else "KickOff_Left"
-                    self._restart_after_goal(client, next_kickoff)
+                    self._restart_after_goal(client, next_kickoff, collector)
             else:
                 goal_handled = False
         return max(0.0, last_time - t0)
 
-    def _restart_after_goal(self, client: MonitorClient, kickoff_mode: str) -> None:
+    def _restart_after_goal(
+        self,
+        client: MonitorClient,
+        kickoff_mode: str,
+        collector: MatchTelemetryCollector,
+    ) -> None:
         client.set_play_mode("BeforeKickOff")
         client.set_ball(BALL_CENTER)
         self._wait_sim(client, RESET_SETTLE_S)
@@ -205,6 +211,7 @@ class ServerBenchmarkRunner:
         client.set_play_mode(kickoff_mode)
         self._wait_sim(client, KICKOFF_SETTLE_S)
         client.set_play_mode("PlayOn")
+        collector.on_play_reset()
 
     def _wait_for_agents(self, client: MonitorClient, expected: int) -> None:
         cfg = self.config

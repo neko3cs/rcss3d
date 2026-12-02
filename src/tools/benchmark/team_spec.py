@@ -20,6 +20,11 @@ TEAM_MODES = ("dotnet", "command", "launch_script")
 DEFAULT_HETERO_TYPES: tuple[int, ...] = (0, 0, 0, 0, 1, 1, 1, 2, 2, 3, 3)
 # 少人数チームで前線・中盤・GK が揃う背番号順（11 人時は 1〜11 全員）
 PLAYER_UNUM_PRIORITY: tuple[int, ...] = (10, 7, 1, 9, 11, 6, 8, 2, 3, 4, 5)
+# プリセット JSON で許可するキー（typo による設定の黙殺を防ぐため未知キーは拒否する）
+TEAM_PRESET_KEYS = frozenset({"name", "mode", "agent_cmd", "extra_args", "robot_types", "cwd"})
+BENCHMARK_PRESET_KEYS = frozenset(
+    {"left", "right", "matches", "players", "half_duration_s", "halves", "swap_sides", "spawn_interval_s"}
+)
 
 
 @dataclass(frozen=True)
@@ -138,10 +143,17 @@ def parse_args_text(text: str | None) -> tuple[str, ...]:
     return tuple(shlex.split(text))
 
 
+def _reject_unknown_keys(data: Mapping[str, Any], allowed: frozenset[str], label: str) -> None:
+    unknown = sorted(str(k) for k in data if k not in allowed)
+    if unknown:
+        raise ValueError(f"unknown {label} keys: {unknown} (allowed: {sorted(allowed)})")
+
+
 def team_spec_from_dict(data: Mapping[str, Any], *, default_name: str) -> TeamSpec:
     """辞書から `TeamSpec` を生成する。"""
     if not isinstance(data, Mapping):
         raise ValueError("team preset must be a JSON object")
+    _reject_unknown_keys(data, TEAM_PRESET_KEYS, "team preset")
     name = str(data.get("name", default_name))
     mode = str(data.get("mode", "dotnet"))
     raw_cmd = data.get("agent_cmd")
@@ -178,6 +190,7 @@ def load_benchmark_preset(path: str | Path) -> tuple[TeamSpec, TeamSpec, dict[st
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, Mapping) or "left" not in data or "right" not in data:
         raise ValueError("benchmark preset JSON must be an object containing 'left' and 'right'")
+    _reject_unknown_keys(data, BENCHMARK_PRESET_KEYS, "benchmark preset")
     team_a = team_spec_from_dict(data["left"], default_name="TeamA")
     team_b = team_spec_from_dict(data["right"], default_name="TeamB")
     overrides = {k: v for k, v in data.items() if k not in ("left", "right")}
