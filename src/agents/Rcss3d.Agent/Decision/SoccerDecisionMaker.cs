@@ -115,6 +115,9 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
     /// <summary>キック方向に加えるバイアス（deg）。</summary>
     private readonly double _kickDirectionBiasDeg;
 
+    /// <summary>戦術係数（フォーメーション・ロール割り当て・パス判定）。</summary>
+    private readonly TacticsParameters _tactics;
+
     /// <summary>前サイクルでボール後方に回れていたか。</summary>
     private bool _behindBall;
 
@@ -132,8 +135,10 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
     /// ロール割り当てをせず常にチェイサーとして動く。
     /// </param>
     /// <param name="tuning">外部 JSON 由来のパラメータ。<c>null</c> なら全て既定値。</param>
-    public SoccerDecisionMaker(RobotType type, PathPlanner? planner = null, double kickDirectionBiasDeg = 0.0, int? unum = null, SkillTuning? tuning = null)
+    /// <param name="tactics">外部 JSON 由来の戦術係数。<c>null</c> なら <see cref="TacticsParameters.Default"/>。</param>
+    public SoccerDecisionMaker(RobotType type, PathPlanner? planner = null, double kickDirectionBiasDeg = 0.0, int? unum = null, SkillTuning? tuning = null, TacticsParameters? tactics = null)
     {
+        _tactics = tactics ?? TacticsParameters.Default;
         _planner = planner ?? new PathPlanner();
         _unum = unum is >= 1 and <= Formation.SlotCount ? unum : null;
         _kickDirectionBiasDeg = double.IsFinite(kickDirectionBiasDeg) ? kickDirectionBiasDeg : 0.0;
@@ -225,7 +230,7 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
             LastAssignment = null;
             return Chase(world, ballEstimate, null);
         }
-        var assignment = RoleAssignment.Assign(CollectTeam(world, unum), ballEstimate);
+        var assignment = RoleAssignment.Assign(CollectTeam(world, unum), ballEstimate, _tactics);
         LastAssignment = assignment;
         var role = assignment.For(unum)!.Value;
         return role.Role == TeamRole.Chaser
@@ -255,7 +260,7 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
     private ISkill Chase(WorldModel world, Vector2 ballEstimate, int? selfUnum)
     {
         var ball = world.IsBallFromTeam ? ballEstimate : InterceptPoint(world.SelfPose.Position2D, world.Ball, ballEstimate);
-        var (kickTarget, passing) = SelectKickTarget(world, ball, selfUnum);
+        var (kickTarget, passing) = SelectKickTarget(world, ball, selfUnum, _tactics);
         var kickYaw = Pose3D.NormalizeDeg(PathPlanner.DirectionDeg(ball, kickTarget) + _kickDirectionBiasDeg);
         if (CanKick(world, kickYaw))
         {
@@ -321,20 +326,25 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
     /// 直立中でボールより <see cref="PassMinAdvance"/> 以上前にいて、距離が [<see cref="PassMinDistance"/>, <see cref="PassMaxDistance"/>]、
     /// パスの進路が空いている味方のうち最も前にいる選手へパスする。該当者がいなければ相手ゴール。
     /// </summary>
-    internal static (Vector2 Target, bool IsPass) SelectKickTarget(WorldModel world, Vector2 ball, int? selfUnum)
+    internal static (Vector2 Target, bool IsPass) SelectKickTarget(WorldModel world, Vector2 ball, int? selfUnum, TacticsParameters? tactics = null)
     {
+        var t = tactics ?? TacticsParameters.Default;
         var opponents = world.Opponents.Select(p => p.Position2D).ToList();
-        var nearOpponents = opponents.Where(o => Vector2.Distance(o, ball) <= ShotBlockCheckDistance).ToList();
-        if (!IsLaneBlocked(ball, OpponentGoal, nearOpponents))
+        var nearOpponents = opponents.Where(o => Vector2.Distance(o, ball) <= t.ShotBlockCheckDistance).ToList();
+        if (!IsLaneBlocked(ball, OpponentGoal, nearOpponents, t.LaneBlockRadius))
         {
             return (OpponentGoal, false);
         }
         var receiver = world.Teammates
             .Where(m => m.Id != selfUnum && !m.IsFallen)
             .Select(m => m.Position2D)
-            .Where(m => m.X >= ball.X + PassMinAdvance)
-            .Where(m => Vector2.Distance(m, ball) is >= (float)PassMinDistance and <= (float)PassMaxDistance)
-            .Where(m => !IsLaneBlocked(ball, m, opponents))
+            .Where(m => m.X >= ball.X + t.PassMinAdvance)
+            .Where(m =>
+            {
+                var d = Vector2.Distance(m, ball);
+                return d >= t.PassMinDistance && d <= t.PassMaxDistance;
+            })
+            .Where(m => !IsLaneBlocked(ball, m, opponents, t.LaneBlockRadius))
             .OrderByDescending(m => m.X)
             .Cast<Vector2?>()
             .FirstOrDefault();
@@ -342,9 +352,13 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
     }
 
     /// <summary>
-    /// <paramref name="from"/> から <paramref name="to"/> への線分上（両端を除く）から <see cref="LaneBlockRadius"/> 以内に障害物があるか。
+    /// <paramref name="from"/> から <paramref name="to"/> への線分上（両端を除く）から <paramref name="laneBlockRadius"/> 以内に障害物があるか。
     /// </summary>
-    internal static bool IsLaneBlocked(Vector2 from, Vector2 to, IEnumerable<Vector2> obstacles)
+    /// <param name="from">線分の始点（m）。</param>
+    /// <param name="to">線分の終点（m）。</param>
+    /// <param name="obstacles">障害物（相手選手）の位置。</param>
+    /// <param name="laneBlockRadius">進路が塞がれているとみなす距離（m）。既定は <see cref="LaneBlockRadius"/>。</param>
+    internal static bool IsLaneBlocked(Vector2 from, Vector2 to, IEnumerable<Vector2> obstacles, double laneBlockRadius = LaneBlockRadius)
     {
         var lane = to - from;
         var length = lane.Length();
@@ -361,7 +375,7 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
                 continue;
             }
             var perpendicular = Vector2.Distance(from + (direction * along), o);
-            if (perpendicular <= LaneBlockRadius)
+            if (perpendicular <= laneBlockRadius)
             {
                 return true;
             }

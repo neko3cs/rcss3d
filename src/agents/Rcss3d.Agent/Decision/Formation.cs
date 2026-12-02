@@ -115,8 +115,11 @@ public static class Formation
     /// 各枠は基準位置 + ボール位置 × 追従比率で、フィールド内に収める。GK はゴール前に留まりボールの y に少しだけ寄る。
     /// 非有限のボール位置は原点とみなす。
     /// </summary>
-    public static IReadOnlyList<FormationSlot> ComputeSlots(Vector2 ball)
+    /// <param name="ball">ボール位置（m、自チーム基準）。</param>
+    /// <param name="tactics">戦術係数。<c>null</c> なら <see cref="TacticsParameters.Default"/>。</param>
+    public static IReadOnlyList<FormationSlot> ComputeSlots(Vector2 ball, TacticsParameters? tactics = null)
     {
+        var t = tactics ?? TacticsParameters.Default;
         if (!float.IsFinite(ball.X) || !float.IsFinite(ball.Y))
         {
             ball = Vector2.Zero;
@@ -126,19 +129,25 @@ public static class Formation
         var slots = new FormationSlot[SlotCount];
         for (var i = 0; i < SlotCount; i++)
         {
-            var (role, basePosition, shiftX, shiftY) = Slots[i];
+            var (role, basePosition, _, _) = Slots[i];
+            var (offsetX, shiftX, shiftY) = role switch
+            {
+                TeamRole.Defender => (t.DefenderBaseXOffset, t.DefenderShiftX, t.DefenderShiftY),
+                TeamRole.Supporter => (t.SupporterBaseXOffset, t.SupporterShiftX, t.SupporterShiftY),
+                _ => (t.ForwardBaseXOffset, t.ForwardShiftX, t.ForwardShiftY),
+            };
             Vector2 position;
             if (role == TeamRole.Goalkeeper)
             {
                 position = new Vector2(
                     (float)GoalkeeperX,
-                    (float)Math.Clamp(ball.Y * GoalkeeperShiftY, -GoalkeeperMaxY, GoalkeeperMaxY));
+                    (float)Math.Clamp(ball.Y * t.GoalkeeperShiftY, -GoalkeeperMaxY, GoalkeeperMaxY));
             }
             else
             {
                 position = new Vector2(
-                    Math.Clamp(basePosition.X + (ball.X * shiftX), (float)FieldPlayerMinX, maxX),
-                    Math.Clamp(basePosition.Y + (ball.Y * shiftY), -maxY, maxY));
+                    Math.Clamp(basePosition.X + (float)offsetX + (ball.X * (float)shiftX), (float)FieldPlayerMinX, maxX),
+                    Math.Clamp(basePosition.Y + (ball.Y * (float)shiftY), -maxY, maxY));
             }
             slots[i] = new FormationSlot(i, role, position);
         }

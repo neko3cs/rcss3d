@@ -97,6 +97,44 @@ public static class AgentOptionsTests
         }
     }
 
+    public class 戦術パラメータのCLI引数
+    {
+        [Fact]
+        public void tactics_paramsのパスを読み取る()
+        {
+            AgentOptions.Parse(["--tactics-params", "t.json"]).TacticsParamsPath.ShouldBe("t.json");
+        }
+
+        [Fact]
+        public void tactics_paramsはfat_proxyと併用できる()
+        {
+            var o = AgentOptions.Parse(["--fat-proxy", "--soccer", "--tactics-params", "t.json"]);
+
+            o.FatProxy.ShouldBeTrue();
+            o.TacticsParamsPath.ShouldBe("t.json");
+        }
+
+        [Fact]
+        public void 未指定ならnullになる()
+        {
+            AgentOptions.Parse([]).TacticsParamsPath.ShouldBeNull();
+        }
+
+        [Fact]
+        public void 書き出し対象にtacticsを指定できる()
+        {
+            AgentOptions.Parse(["--dump-default-params", "tactics"]).DumpDefaultParams.ShouldBe("tactics");
+        }
+
+        [Theory]
+        [InlineData("--tactics-params", "")]
+        [InlineData("--tactics-params", "  ")]
+        public void 空のパスはエラーになる(string option, string value)
+        {
+            Should.Throw<ArgumentException>(() => AgentOptions.Parse([option, value]));
+        }
+    }
+
     public class ONNX歩行方策のCLI引数
     {
         [Fact]
