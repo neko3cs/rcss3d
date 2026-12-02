@@ -1,6 +1,5 @@
 .PHONY: help server stop roboviz demo-agent agent agent-build agent-test team match-11v11
 
-COMPOSE := docker compose -f src/server/compose.yaml
 AGENT_SLN := src/agents/Rcss3d.Agents.slnx
 AGENT_PROJ := src/agents/Rcss3d.Agent
 TEAM ?= FC-neko3cs
@@ -8,17 +7,23 @@ OPPONENT ?= Opponent
 PLAYERS ?= 11
 
 ifeq ($(OS),Windows_NT)
+  ifndef DOCKER
+    DOCKER := $(shell powershell -NoProfile -Command "if (Get-Command docker -ErrorAction SilentlyContinue) { 'docker' } else { 'wsl docker' }")
+  endif
   ROBOVIZ_BIN ?= RoboViz\bin\roboviz.bat
   AGENT_DOTNET_BIN ?= dotnet
   DOTNET := $(AGENT_DOTNET_BIN)
   LAUNCH_TEAM := powershell -NoProfile -ExecutionPolicy Bypass -File src/agents/launch-team.ps1
 else
+  DOCKER ?= docker
   ROBOVIZ_BIN ?= /Applications/RoboViz.app/Contents/MacOS/launcher
   AGENT_DOTNET_ROOT ?= /opt/homebrew/opt/dotnet/libexec
   AGENT_DOTNET_BIN ?= /opt/homebrew/bin/dotnet
   DOTNET := DOTNET_ROOT=$(AGENT_DOTNET_ROOT) $(AGENT_DOTNET_BIN)
   LAUNCH_TEAM := DOTNET_ROOT=$(AGENT_DOTNET_ROOT) src/agents/launch-team.sh
 endif
+
+COMPOSE := $(DOCKER) compose -f src/server/compose.yaml
 
 help: ## コマンド一覧を表示
 ifeq ($(OS),Windows_NT)
