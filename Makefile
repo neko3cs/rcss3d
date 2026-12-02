@@ -8,7 +8,7 @@ OPPONENT ?= Opponent
 PLAYERS ?= 11
 
 ifeq ($(OS),Windows_NT)
-  ROBOVIZ_BIN ?= roboviz.bat
+  ROBOVIZ_BIN ?= RoboViz\bin\roboviz.bat
   AGENT_DOTNET_BIN ?= dotnet
   DOTNET := $(AGENT_DOTNET_BIN)
   LAUNCH_TEAM := powershell -NoProfile -ExecutionPolicy Bypass -File src/agents/launch-team.ps1
