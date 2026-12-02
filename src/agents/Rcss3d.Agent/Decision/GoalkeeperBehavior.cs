@@ -228,13 +228,15 @@ public static class GoalkeeperBehavior
     /// </summary>
     /// <param name="world">世界モデル（相手選手の位置に使う）。</param>
     /// <param name="ball">ボール位置（m）。</param>
-    public static Vector2 SelectClearTarget(WorldModel world, Vector2 ball) =>
-        SelectClearTarget(ball, world.Opponents.Select(p => p.Position2D).ToList());
+    /// <param name="laneBlockRadius">進路から相手選手がこの距離（m）以内にいれば塞がれているとみなす。既定は <see cref="SoccerDecisionMaker.LaneBlockRadius"/>。</param>
+    public static Vector2 SelectClearTarget(WorldModel world, Vector2 ball, double laneBlockRadius = SoccerDecisionMaker.LaneBlockRadius) =>
+        SelectClearTarget(ball, world.Opponents.Select(p => p.Position2D).ToList(), laneBlockRadius);
 
-    /// <summary><see cref="SelectClearTarget(WorldModel, Vector2)"/> の相手選手位置を直接与える版。</summary>
+    /// <summary><see cref="SelectClearTarget(WorldModel, Vector2, double)"/> の相手選手位置を直接与える版。</summary>
     /// <param name="ball">ボール位置（m）。</param>
     /// <param name="opponents">相手選手の位置（m）。</param>
-    public static Vector2 SelectClearTarget(Vector2 ball, IReadOnlyList<Vector2> opponents)
+    /// <param name="laneBlockRadius">進路から相手選手がこの距離（m）以内にいれば塞がれているとみなす。既定は <see cref="SoccerDecisionMaker.LaneBlockRadius"/>。</param>
+    public static Vector2 SelectClearTarget(Vector2 ball, IReadOnlyList<Vector2> opponents, double laneBlockRadius = SoccerDecisionMaker.LaneBlockRadius)
     {
         var side = ball.Y >= 0f ? 1f : -1f;
         Vector2[] candidates =
@@ -244,7 +246,7 @@ public static class GoalkeeperBehavior
         ];
         foreach (var candidate in candidates)
         {
-            if (!SoccerDecisionMaker.IsLaneBlocked(ball, candidate, opponents))
+            if (!SoccerDecisionMaker.IsLaneBlocked(ball, candidate, opponents, laneBlockRadius))
             {
                 return candidate;
             }

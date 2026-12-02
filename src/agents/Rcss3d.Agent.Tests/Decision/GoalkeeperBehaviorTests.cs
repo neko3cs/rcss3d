@@ -333,6 +333,21 @@ public static class GoalkeeperBehaviorTests
         }
 
         [Fact]
+        public void 進路を塞いでいるとみなす距離を引数で変えられる()
+        {
+            var ball = new Vector2(-14f, 0.5f);
+            // 左サイド前方 (-8, 5.5) への進路の中点 (-11, 3) から、進路に垂直に 1.0 m 離れた相手選手。
+            var perpendicular = Vector2.Normalize(new Vector2(-5f, 6f));
+            List<Vector2> opponents = [new Vector2(-11f, 3f) + perpendicular];
+
+            var byDefault = GoalkeeperBehavior.SelectClearTarget(ball, opponents);
+            var wide = GoalkeeperBehavior.SelectClearTarget(ball, opponents, laneBlockRadius: 1.2);
+
+            byDefault.ShouldBe(ball + new Vector2(6f, 5f)); // 既定 0.8 m では塞がれていない
+            wide.ShouldBe(ball + new Vector2(6f, -5f)); // 1.2 m では塞がれているので逆サイドへ
+        }
+
+        [Fact]
         public void 世界モデル版は見えている相手選手を使う()
         {
             var ball = new Vector2(-14f, 0.5f);
@@ -478,6 +493,25 @@ public static class GoalkeeperBehaviorTests
             decision.SelectSkill(right, body).ShouldBeSameAs(decision.DiveRight);
             decision.SelectSkill(center, body).ShouldBeSameAs(decision.BlockCenter);
             decision.State.ShouldBe(SoccerState.Diving);
+        }
+
+        [Fact]
+        public void エリア内へ高速シュートが来てGKがチェイサーになってもクリアではなくダイブが発動する()
+        {
+            var body = UprightBodyWithHead();
+            // 最後の観測でボールは (-13.68, 0.6) とペナルティエリア内にあり、GK が最も近いのでチェイサーになる。
+            var world = GameScene(
+                body, 1, new Vector2(-14.5f, 0f), (2, new Vector2(-5f, 0f)),
+                Moving(new Vector2(-12.6f, 0.6f), new Vector2(-6f, 0f), 4));
+            RoleAssignment.IsInOwnPenaltyArea(world.BallPositionEstimate!.Value).ShouldBeTrue();
+            var decision = new SoccerDecisionMaker(RobotType.Nao(), unum: 1);
+
+            decision.SelectSkill(world, body).ShouldBeSameAs(decision.DiveLeft);
+
+            decision.LastAssignment.ShouldNotBeNull().ChaserUnum.ShouldBe(1);
+            decision.State.ShouldBe(SoccerState.Diving);
+            decision.CurrentRole.ShouldBe(TeamRole.Goalkeeper);
+            decision.KickTarget.ShouldBeNull();
         }
 
         [Fact]

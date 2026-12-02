@@ -254,7 +254,8 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
         }
         if (role.Role == TeamRole.Chaser && unum == RoleAssignment.GoalkeeperUnum && RoleAssignment.IsInOwnPenaltyArea(ballEstimate))
         {
-            return Chase(world, ballEstimate, unum, clearing: true);
+            // エリア内へ飛び込んだ高速シュートはクリアより先にダイブ／ブロックで止め、ルーズボールだけをクリアする。
+            return SaveShot(world) ?? Chase(world, ballEstimate, unum, clearing: true);
         }
         return role.Role == TeamRole.Chaser
             ? Chase(world, ballEstimate, unum)
@@ -262,35 +263,17 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
     }
 
     /// <summary>
-    /// GK の行動: シュートを検知すれば正面ブロック・左右ダイブ・通過点への横歩きを選び、
+    /// GK の行動: シュートを検知すれば正面ブロック・左右ダイブ・通過点への横歩きを選び（<see cref="SaveShot"/>）、
     /// 検知しなければボールと自陣ゴール中央を結ぶ線上の待機位置（<see cref="GoalkeeperBehavior.ComputePosition"/>）へボールを向いたまま移動する。
     /// </summary>
     private ISkill Goalkeep(WorldModel world, Vector2 ballEstimate)
     {
-        var self = world.SelfPose;
-        if (GoalkeeperBehavior.EvaluateShot(world, self.Position2D, self.YawDeg) is { } plan)
+        if (SaveShot(world) is { } save)
         {
-            var dive = plan.Kind switch
-            {
-                GoalkeeperActionKind.BlockCenter => BlockCenter,
-                GoalkeeperActionKind.DiveLeft => DiveLeft,
-                GoalkeeperActionKind.DiveRight => DiveRight,
-                _ => null,
-            };
-            if (dive is not null)
-            {
-                var skill = Enter(SoccerState.Diving, dive);
-                CurrentTarget = plan.Target;
-                CurrentRole = TeamRole.Goalkeeper;
-                return skill;
-            }
-            Walk.TargetCommand = plan.WalkCommand;
-            var intercept = Enter(SoccerState.Positioning, Walk);
-            CurrentTarget = plan.Target;
-            CurrentRole = TeamRole.Goalkeeper;
-            return intercept;
+            return save;
         }
 
+        var self = world.SelfPose;
         var target = GoalkeeperBehavior.ComputePosition(ballEstimate);
         Walk.TargetCommand = GoalkeeperBehavior.ComputeStrafeWalk(self, target, PathPlanner.DirectionDeg(self.Position2D, ballEstimate));
         var walk = Enter(SoccerState.Positioning, Walk);
@@ -298,6 +281,40 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
         CurrentRole = TeamRole.Goalkeeper;
         FormationTarget = target;
         return walk;
+    }
+
+    /// <summary>
+    /// GK のシュート対応: <see cref="GoalkeeperBehavior.EvaluateShot(WorldModel, Vector2, double)"/> がシュートを検知すれば
+    /// 正面ブロック・左右ダイブ（<see cref="SoccerState.Diving"/>）または通過点への横歩き（<see cref="SoccerState.Positioning"/>）を返す。
+    /// シュートでなければ <c>null</c>。
+    /// </summary>
+    private ISkill? SaveShot(WorldModel world)
+    {
+        var self = world.SelfPose;
+        if (GoalkeeperBehavior.EvaluateShot(world, self.Position2D, self.YawDeg) is not { } plan)
+        {
+            return null;
+        }
+        var dive = plan.Kind switch
+        {
+            GoalkeeperActionKind.BlockCenter => BlockCenter,
+            GoalkeeperActionKind.DiveLeft => DiveLeft,
+            GoalkeeperActionKind.DiveRight => DiveRight,
+            _ => null,
+        };
+        ISkill skill;
+        if (dive is not null)
+        {
+            skill = Enter(SoccerState.Diving, dive);
+        }
+        else
+        {
+            Walk.TargetCommand = plan.WalkCommand;
+            skill = Enter(SoccerState.Positioning, Walk);
+        }
+        CurrentTarget = plan.Target;
+        CurrentRole = TeamRole.Goalkeeper;
+        return skill;
     }
 
     /// <summary>
@@ -318,13 +335,13 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
 
     /// <summary>
     /// チェイサーの行動: ボール（転がっていれば迎撃点）の後方へ回り込み、キック先（シュートまたはパス）へ向けて位置と向きが揃えばキックする。
-    /// <paramref name="clearing"/> なら GK のクリアとして、キック先を <see cref="GoalkeeperBehavior.SelectClearTarget(WorldModel, Vector2)"/> の安全な前方にする。
+    /// <paramref name="clearing"/> なら GK のクリアとして、キック先を <see cref="GoalkeeperBehavior.SelectClearTarget(WorldModel, Vector2, double)"/> の安全な前方にする。
     /// </summary>
     private ISkill Chase(WorldModel world, Vector2 ballEstimate, int? selfUnum, bool clearing = false)
     {
         var ball = world.IsBallFromTeam ? ballEstimate : InterceptPoint(world.SelfPose.Position2D, world.Ball, ballEstimate);
         var (kickTarget, passing) = clearing
-            ? (GoalkeeperBehavior.SelectClearTarget(world, ball), false)
+            ? (GoalkeeperBehavior.SelectClearTarget(world, ball, _tactics.LaneBlockRadius), false)
             : SelectKickTarget(world, ball, selfUnum, _tactics);
         var kickYaw = Pose3D.NormalizeDeg(PathPlanner.DirectionDeg(ball, kickTarget) + _kickDirectionBiasDeg);
         if (CanKick(world, kickYaw))
