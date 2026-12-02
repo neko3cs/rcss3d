@@ -193,4 +193,65 @@ public static class BallPredictorTests
             predictor.Velocity.ShouldBe(Vector2.Zero);
         }
     }
+
+    public class 直線xを横切る時刻とy座標を予測する
+    {
+        [Fact]
+        public void ゴールラインへ向かうボールの到達時刻とy座標が解析解と一致する()
+        {
+            var position = new Vector2(-10f, 0.5f);
+            var velocity = new Vector2(-8f, 0.4f);
+
+            var crossing = BallPredictor.PredictXCrossing(position, velocity, -15.0).ShouldNotBeNull();
+
+            // s = k·Δx / vx = 5 / 8、t = −ln(1 − s) / k、y = y0 + vy·Δx / vx。
+            crossing.TimeSeconds.ShouldBe(-Math.Log(1.0 - (5.0 / 8.0)), 1e-6);
+            crossing.Y.ShouldBe(0.5 + (0.4 * -5.0 / -8.0), 1e-6);
+            var atCrossing = BallPredictor.Extrapolate(position, velocity, crossing.TimeSeconds);
+            atCrossing.X.ShouldBe(-15f, 1e-4f);
+            atCrossing.Y.ShouldBe((float)crossing.Y, 1e-4f);
+        }
+
+        [Fact]
+        public void すでに直線上なら時刻0で現在のy座標を返す()
+        {
+            var crossing = BallPredictor.PredictXCrossing(new Vector2(-15f, 0.3f), new Vector2(-2f, 0f), -15.0).ShouldNotBeNull();
+
+            crossing.TimeSeconds.ShouldBe(0.0);
+            crossing.Y.ShouldBe(0.3, 1e-6);
+        }
+
+        [Theory]
+        [InlineData(-10.0, -4.0)] // 停止位置が直線に届かない
+        [InlineData(-10.0, -5.0)] // ちょうど停止位置で止まり有限時間では届かない
+        [InlineData(-10.0, 3.0)] // 逆方向へ転がる
+        [InlineData(-10.0, 0.0)] // x 方向に静止している
+        public void 届かないボールはnullを返す(double x, double vx)
+        {
+            BallPredictor.PredictXCrossing(new Vector2((float)x, 0f), new Vector2((float)vx, 1f), -15.0).ShouldBeNull();
+        }
+
+        [Fact]
+        public void 非有限値はnullを返す()
+        {
+            BallPredictor.PredictXCrossing(new Vector2(float.NaN, 0f), new Vector2(-5f, 0f), -15.0).ShouldBeNull();
+            BallPredictor.PredictXCrossing(new Vector2(-10f, 0f), new Vector2(float.PositiveInfinity, 0f), -15.0).ShouldBeNull();
+            BallPredictor.PredictXCrossing(new Vector2(-10f, 0f), new Vector2(-5f, 0f), double.NaN).ShouldBeNull();
+        }
+
+        [Fact]
+        public void 観測履歴とボール状態からも同じ交点を予測する()
+        {
+            new BallPredictor().PredictXCrossing(-15.0).ShouldBeNull();
+
+            var predictor = Rolling(new Vector2(-8f, 0f), new Vector2(-10f, 1f), 4);
+            var expected = BallPredictor.PredictXCrossing(predictor.LastPosition!.Value, predictor.Velocity, -15.0);
+            predictor.PredictXCrossing(-15.0).ShouldBe(expected);
+            expected.ShouldNotBeNull();
+
+            var state = new BallState { IsKnown = true, EstimatedPosition = new Vector2(-10f, 0f), Velocity = new Vector2(-8f, 0f) };
+            state.PredictXCrossing(-15.0).ShouldBe(BallPredictor.PredictXCrossing(new Vector2(-10f, 0f), new Vector2(-8f, 0f), -15.0));
+            BallState.Unknown.PredictXCrossing(-15.0).ShouldBeNull();
+        }
+    }
 }
