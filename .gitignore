@@ -4,6 +4,7 @@
 # External base codes & binaries
 third_party/
 RoboViz.app/
+RoboViz/
 *.zip
 *.c_info
 
