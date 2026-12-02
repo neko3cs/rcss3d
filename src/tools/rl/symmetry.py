@@ -44,10 +44,11 @@ class SymmetricPPO(PPO):
         for _ in range(self.symmetry_epochs):
             losses = []
             for batch in self.rollout_buffer.get(self.batch_size):
-                loss = self.symmetry_weight * symmetry_loss(self.policy, batch.observations)
+                raw_loss = symmetry_loss(self.policy, batch.observations)
+                loss = self.symmetry_weight * raw_loss
                 self.policy.optimizer.zero_grad()
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(self.policy.parameters(), self.max_grad_norm)
                 self.policy.optimizer.step()
-                losses.append(float(loss.detach()) / self.symmetry_weight)
+                losses.append(float(raw_loss.detach()))
         return float(np.mean(losses)) if losses else 0.0

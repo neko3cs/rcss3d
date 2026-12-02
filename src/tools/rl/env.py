@@ -48,7 +48,7 @@ class AgentLink(Protocol):
 class MonitorLink(Protocol):
     def connect(self) -> None: ...
     def reset_agent(self, unum: int, side: str, xy: tuple[float, float], yaw_deg: float, z: float) -> None: ...
-    def torso_pose(self, min_time: float | None = None) -> TorsoPose: ...
+    def torso_pose(self) -> TorsoPose: ...
     def close(self) -> None: ...
 
 
@@ -70,15 +70,23 @@ class MonitorGateway:
         self._client.set_play_mode("PlayOn")
         self._client.set_agent(unum, side, (xy[0], xy[1], z), rot=yaw_deg)
 
-    def torso_pose(self, min_time: float | None = None) -> TorsoPose:
-        """`min_time`（サーバー時刻）以降のメッセージまで読み進め、自分の胴体を返す。"""
-        tracker = self._client.tracker
-        while True:
-            now = tracker.time
-            me = next((a for a in tracker.agents() if a.team == self._side and a.unum == self._unum), None)
-            if me is not None and now is not None and (min_time is None or now >= min_time - 1e-6):
-                return TorsoPose(now, me.pos, me.yaw_deg)
-            tracker = self._client.poll(self._timeout)
+    def _find_me(self, tracker):
+        return next((a for a in tracker.agents() if a.team == self._side and a.unum == self._unum), None)
+
+    def torso_pose(self) -> TorsoPose:
+        """到着済みのモニターフレームをすべて取り込み、自分の最新の胴体姿勢を返す。
+
+        モニターは既定 25 Hz（エージェント 50 Hz の 2 ステップに 1 回）かつ試合時刻を使うため、
+        エージェントのシミュレーション時刻とは突き合わせず、到着済みフレームをノンブロッキングで吸い上げる。
+        初回スポーン直後など自分が未出現のときだけタイムアウト付きで待機する。
+        """
+        tracker = self._client.drain()
+        me = self._find_me(tracker)
+        if me is None:
+            tracker = self._client.wait_until(lambda t: self._find_me(t) is not None, timeout=self._timeout)
+            me = self._find_me(tracker)
+            assert me is not None
+        return TorsoPose(tracker.time, me.pos, me.yaw_deg)
 
     def close(self) -> None:
         self._client.close()
@@ -126,6 +134,8 @@ class Rcss3dWalkEnv(gym.Env):
         self._connected = False
         self._sensors = Sensors()
         self._pose: TorsoPose | None = None
+        self._last_velocity: tuple[float, float] = (0.0, 0.0)
+        self._last_yaw_rate: float = 0.0
         self._command = np.zeros(3)
         self._prev_action = np.zeros(ACT_DIM)
         self._steps = 0
@@ -139,7 +149,9 @@ class Rcss3dWalkEnv(gym.Env):
         neutral = action_to_targets(np.zeros(ACT_DIM))
         for _ in range(cfg.settle_steps):
             self._sensors = self._agent.step(neutral)
-        self._pose = self._monitor.torso_pose(self._sensors.time)
+        self._pose = self._monitor.torso_pose()
+        self._last_velocity = (0.0, 0.0)
+        self._last_yaw_rate = 0.0
         self._prev_action = np.zeros(ACT_DIM)
         self._steps = 0
         self._command = self._sample_command()
@@ -150,11 +162,16 @@ class Rcss3dWalkEnv(gym.Env):
         action = np.clip(np.nan_to_num(np.asarray(action, dtype=np.float64), nan=0.0), -1.0, 1.0)
         self._sensors = self._agent.step(action_to_targets(action))
         previous = self._pose
-        pose = self._monitor.torso_pose(self._sensors.time)
+        pose = self._monitor.torso_pose()
         self._pose = pose
         self._steps += 1
 
-        velocity, yaw_rate = self._velocities(previous, pose)
+        if previous is not None and previous.time is not None and pose.time is not None and pose.time <= previous.time:
+            # モニター 25 Hz vs エージェント 50 Hz で新しいモニターフレームがまだ届いていないステップは直前の速度を引き継ぐ。
+            velocity, yaw_rate = self._last_velocity, self._last_yaw_rate
+        else:
+            velocity, yaw_rate = self._velocities(previous, pose)
+            self._last_velocity, self._last_yaw_rate = velocity, yaw_rate
         fell = pose.pos[2] < cfg.fall_height
         reward = self._reward(velocity, yaw_rate, action)
         if fell:
