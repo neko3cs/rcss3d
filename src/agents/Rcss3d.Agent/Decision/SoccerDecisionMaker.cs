@@ -144,14 +144,14 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
         GetUpBack = new KeyframeSkill("GetUpBack", GetUpMotions.GetUpBack(type.TypeId, getUp), getUpGain);
         GetUpSide = new KeyframeSkill("GetUpSide", GetUpMotions.Flip(getUp), getUpGain);
         Kick = new KeyframeSkill("Kick", KickMotions.BasicKick(type.TypeId, tuning.Kick), tuning.Kick?.Gain ?? KeyframeSkill.DefaultGain);
-        Walk = new WalkSkill(tuning.Walk ?? WalkParameters.ForRobotType(type.TypeId));
+        Walk = tuning.WalkOverride ?? new WalkSkill(tuning.Walk ?? WalkParameters.ForRobotType(type.TypeId));
     }
 
     /// <summary>待機中の手振り（脚は伸ばして静止）。</summary>
     public ISkill Wave { get; } = new WaveSkill();
 
-    /// <summary>探索・移動に使う IK 歩行。指令は毎サイクル更新する。</summary>
-    public WalkSkill Walk { get; }
+    /// <summary>探索・移動に使う歩行（既定は IK 歩行、<c>--walk-onnx</c> なら ONNX 方策）。指令は毎サイクル更新する。</summary>
+    public IWalkSkill Walk { get; }
 
     /// <summary>右足の前方キック（中断不可）。</summary>
     public ISkill Kick { get; }
