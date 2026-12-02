@@ -3,16 +3,20 @@
 接続 → ボール・選手リセット → PlayOn 遷移 → 数秒間の状態取得を行い、結果を標準出力へ表示する。
 時刻が進み、PlayOn になり、ボール座標が取得できれば終了コード 0。
 
-    uv run --project src/tools python src/tools/monitor_smoke.py --duration 5
+    uv run --project src/tools python src/tools/monitor/monitor_smoke.py --duration 5
 """
 
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import sys
 import time
 
-from rcss3d_tools import MonitorClient, MonitorTracker
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from monitor import MonitorClient, MonitorTracker
 
 
 def _fmt(pos: tuple[float, float, float] | None) -> str:

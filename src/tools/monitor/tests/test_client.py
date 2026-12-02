@@ -3,8 +3,8 @@ import threading
 
 import pytest
 
-from rcss3d_tools import MonitorClient
-from rcss3d_tools.framing import FrameDecoder, encode_frame
+from monitor import MonitorClient
+from monitor.framing import FrameDecoder, encode_frame
 
 
 class FakeMonitorServer:
