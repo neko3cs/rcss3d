@@ -97,6 +97,43 @@ public static class AgentOptionsTests
         }
     }
 
+    public class ONNX歩行方策のCLI引数
+    {
+        [Fact]
+        public void walk_onnxのパスを歩行指令またはサッカーモードと併用して読み取る()
+        {
+            var withWalk = AgentOptions.Parse(["--walk-onnx", "policy.onnx", "--walk", "1", "0", "0"]);
+            var withSoccer = AgentOptions.Parse(["--soccer", "--walk-onnx", "dir/policy.onnx"]); // 順序に依存しない
+
+            withWalk.WalkOnnxPath.ShouldBe("policy.onnx");
+            withWalk.Walk.ShouldBe(new WalkCommand(1, 0, 0));
+            withSoccer.WalkOnnxPath.ShouldBe("dir/policy.onnx");
+            withSoccer.Soccer.ShouldBeTrue();
+        }
+
+        [Fact]
+        public void 未指定なら従来どおりnullでありIK歩行のオプション解釈は変わらない()
+        {
+            AgentOptions.Parse([]).WalkOnnxPath.ShouldBeNull();
+            AgentOptions.Parse(["--walk", "1", "0", "0", "--walk-params", "w.json"]).WalkOnnxPath.ShouldBeNull();
+            AgentOptions.Usage.ShouldContain("--walk-onnx <path>");
+        }
+
+        public static TheoryData<string[]> InvalidCombinations { get; } = new()
+        {
+            { ["--walk-onnx"] },
+            { ["--walk-onnx", " ", "--soccer"] },
+            { ["--walk-onnx", "policy.onnx"] },
+            { ["--walk-onnx", "policy.onnx", "--head-track"] },
+            { ["--walk-onnx", "policy.onnx", "--soccer", "--fat-proxy"] },
+        };
+
+        [Theory]
+        [MemberData(nameof(InvalidCombinations))]
+        public void 値の欠落や空のパスや歩行を使わないモードやFatProxyとの併用はArgumentExceptionで拒否する(string[] args) =>
+            Should.Throw<ArgumentException>(() => AgentOptions.Parse(args)).ShouldBeOfType<ArgumentException>();
+    }
+
     public class 不正なCLI引数を拒否する
     {
         public static TheoryData<string[]> InvalidArguments { get; } = new()

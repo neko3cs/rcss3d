@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import select
 import socket
 import time
 from typing import Callable, Iterable
@@ -81,6 +82,24 @@ class MonitorClient:
     def poll(self, timeout: float | None = None) -> MonitorTracker:
         """1 メッセージ受信して状態へ反映し、`tracker` を返す。"""
         self.tracker.feed(self.read_message(timeout))
+        return self.tracker
+
+    def drain(self) -> MonitorTracker:
+        """すでに受信バッファへ届いている全メッセージをブロックせず取り込み、`tracker` を返す。"""
+        if self._sock is None:
+            raise RuntimeError("not connected")
+        while self._pending:
+            self.tracker.feed(self._pending.pop(0))
+        while True:
+            readable, _, _ = select.select([self._sock], [], [], 0.0)
+            if not readable:
+                break
+            data = self._sock.recv(65536)
+            if not data:
+                raise ConnectionError("monitor connection closed by server")
+            self._pending.extend(self._decoder.feed(data))
+            while self._pending:
+                self.tracker.feed(self._pending.pop(0))
         return self.tracker
 
     def wait_until(self, predicate: Callable[[MonitorTracker], bool], timeout: float = 10.0) -> MonitorTracker:

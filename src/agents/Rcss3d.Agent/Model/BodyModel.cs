@@ -81,6 +81,12 @@ public sealed class BodyModel(RobotType type)
     /// <summary>姿勢判定に使う指数平滑化した <see cref="Accel"/>（m/s²）。</summary>
     public Vector3 FilteredAccel { get; private set; }
 
+    /// <summary>左足 <c>lf</c> の足圧（最新フレームに接触の出力が無ければ <c>null</c>）。</summary>
+    public ForceResistance? LeftFootForce { get; private set; }
+
+    /// <summary>右足 <c>rf</c> の足圧（最新フレームに接触の出力が無ければ <c>null</c>）。</summary>
+    public ForceResistance? RightFootForce { get; private set; }
+
     /// <summary>確定済みの転倒状態。</summary>
     public FallState FallState { get; private set; }
 
@@ -131,12 +137,29 @@ public sealed class BodyModel(RobotType type)
     /// <summary>関節角（deg・内部表現）。未受信なら 0°。</summary>
     private double Angle(string joint) => _angles.GetValueOrDefault(joint);
 
-    /// <summary>知覚情報で関節角・IMU・転倒状態を更新する。非有限な加速度は無視する。</summary>
+    /// <summary>知覚情報で関節角・IMU・足圧・転倒状態を更新する。非有限な加速度は無視する。</summary>
     public void Update(Perception perception)
     {
         foreach (var (name, angle) in perception.JointAngles)
         {
             _angles[name] = angle;
+        }
+        if (perception.JointAngles.Count > 0)
+        {
+            // 足圧は接触したときだけ出力されるため、関節角を含む知覚フレームごとに作り直す（前回値を持ち越さない）。
+            LeftFootForce = RightFootForce = null;
+            foreach (var force in perception.FootForces)
+            {
+                switch (force.Name)
+                {
+                    case "lf":
+                        LeftFootForce = force;
+                        break;
+                    case "rf":
+                        RightFootForce = force;
+                        break;
+                }
+            }
         }
         if (perception.Gyro is { } gyro)
         {

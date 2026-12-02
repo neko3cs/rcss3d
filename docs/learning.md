@@ -54,5 +54,42 @@ RCSS3D（RoboCup 3D Soccer Simulation）エージェントに機械学習・最�
 2. **パターン B（PPO + ONNX スキル — 本格的な DRL スキル導入）**
    - Python (`gymnasium` + `stable-baselines3` / PyTorch) で歩行やドリブルの方策を学習し、`.onnx` ファイルへエクスポートする。
    - `Rcss3d.Agent` に `Microsoft.ML.OnnxRuntime` を追加し、`OnnxWalkSkill : ISkill` のように既存 `ISkill` 実装として差し込む（`SkillExecutor`・`SoccerDecisionMaker`・`JointSymmetry` はそのまま再利用可能）。
+   - **実装済み（Issue #23）**: 学習は `src/tools/rl/`（`make rl-train`）、推論は `OnnxWalkSkill`（`--walk-onnx <path>`）。詳細は下記「5. PPO + ONNX 歩行パイプライン」。
 3. **パターン C（FatProxy 上での戦術学習）**
    - `--fat-proxy` を有効にした複数エージェントを戦術評価ループで回し、フォーメーション係数（CMA-ES）または上位行動選択モデル（MARL → ONNX）を学習する。
+
+---
+
+## 5. PPO + ONNX 歩行パイプライン（`src/tools/rl/` ⇔ `OnnxWalkSkill`）
+
+### 5.1 使い方
+
+```bash
+make server-fast                                        # 高速モードのサーバー
+make rl-train RL_ARGS="--total-timesteps 200000 --export-onnx"   # 学習 → runs/rl/ppo/{model.zip,walk_policy.onnx}
+make agent AGENT_ARGS="--soccer --walk-onnx runs/rl/ppo/walk_policy.onnx"   # .NET エージェントで推論
+```
+
+- `--walk-onnx` は `--walk` または `--soccer` と併用する（歩行を使うモードだけで意味がある）。FatProxy とは併用できない。指定すると `WalkSkill` の代わりに `OnnxWalkSkill` を使い、`SkillExecutor`・各意思決定器・`JointSymmetry` はそのまま。未指定なら従来動作。
+- モデルが無い・壊れている・入出力が契約と違う場合は終了コード 2 で起動を拒否する。推論結果が非有限値なら直前の有効な行動を保持し、目標角は常に関節の可動範囲へクランプする。
+- 学習は SB3 の `SymmetricPPO`（通常の PPO 更新のあと、左右鏡像の一致損失 `symmetry_weight × MSE(π(mirror(o)), mirror(π(o)))` を最小化）。`--symmetry-weight 0` で通常の PPO。
+
+### 5.2 観測・行動の契約（Python ⇔ .NET）
+
+単一の定義は `src/tools/rl/spec.py`（.NET 側は `OnnxWalkContract` / `OnnxWalkObservation`）。数値の一致は `src/tools/rl/contract.json`（`python src/tools/rl/spec.py` で再生成）を両言語のテストが検証する。ONNX の入力は `obs`（`[N, 43]`）、出力は `action`（`[N, 22]`、[-1, 1]）、すべて float32。
+
+| 観測の範囲 | 内容 |
+| --- | --- |
+| 0..22 | 関節角 22（`hj1, hj2, laj1-4, raj1-4, llj1-6, rlj1-6` の順、論理座標、rad） |
+| 22..25 / 25..28 | ジャイロ（deg/s × 0.01）/ 加速度（m/s² × 0.1）。サーバー胴体座標系 x = 右, y = 前, z = 上 |
+| 28..34 / 34..40 | 左足 `lf` / 右足 `rf` の `FRP`（作用点 m × 10、力 N × 0.02）。接触なしは 0 |
+| 40..43 | 速度指令 `(forward, sideways, turn)`（`WalkCommand` の [-1, 1] の比） |
+
+行動は `目標角 = 中立姿勢 + 倍率 × 行動`（脚は起き上がりの中間姿勢、腕は歩行の構えが中立。±1 は首 20°・その他 30°）を可動範囲でクランプし、P 制御（ゲイン 0.4、速度上限 6 rad/s）で関節速度へ変換する。ボール相対位置は含めず、歩行センサーと速度指令に絞っている。
+
+- **JointSymmetry**: 5 関節（`rlj2`/`rlj6`/`raj2`/`laj3`/`laj4`）の符号反転は通信境界だけで行う。.NET は `Communication/JointSymmetry.cs`、Python は `rl/agent_client.py`。`spec`・`env`・`symmetry`・`OnnxWalkSkill` は論理座標のみを扱う。
+- **左右ミラー**: 論理座標では左右同名の関節は同じ値で鏡像姿勢になる（`Kinematics` の FK テストで確認）。例外は首ヨー `hj1`（符号反転）。センサーは x = 右 の鏡映（ジャイロ `(gx, -gy, -gz)`、加速度・足の点/力 `(-x, y, z)`、速度指令は sideways・turn を反転）。足のローカル座標系が胴体と同じ向きである前提は、実機学習で要確認。
+
+### 5.3 テスト用フィクスチャ
+
+`src/agents/Rcss3d.Agent.Tests/Fixtures/*.onnx`（各数 KB）は `make rl-fixtures` で再生成する（乱数重みの極小モデル、常に 0.5 / NaN を返すモデル、出力次元が契約違反のモデル）。
