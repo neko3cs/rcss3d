@@ -20,6 +20,7 @@ catch (ArgumentException ex)
 }
 
 SkillTuning tuning;
+OnnxWalkSkill? onnxWalk = null;
 try
 {
     var typeId = options.RobotType ?? 0;
@@ -33,16 +34,21 @@ try
         });
         return 0;
     }
+    onnxWalk = options.WalkOnnxPath is { } onnxPath ? OnnxWalkSkill.Load(onnxPath) : null;
     tuning = new SkillTuning(
         options.WalkParamsPath is { } walkPath ? SkillParameterFiles.Load(walkPath, WalkParameters.ForRobotType(typeId)) : null,
         options.KickParamsPath is { } kickPath ? SkillParameterFiles.Load(kickPath, KickParameters.ForRobotType(typeId)) : null,
-        options.GetUpParamsPath is { } getUpPath ? SkillParameterFiles.Load(getUpPath, new GetUpParameters()) : null);
+        options.GetUpParamsPath is { } getUpPath ? SkillParameterFiles.Load(getUpPath, new GetUpParameters()) : null,
+        onnxWalk);
 }
-catch (SkillParameterException ex)
+catch (Exception ex) when (ex is SkillParameterException or OnnxWalkException)
 {
+    onnxWalk?.Dispose();
     Console.Error.WriteLine(ex.Message);
     return 2;
 }
+// 終了時（正常停止・接続エラー）に ONNX 推論セッションを解放する。
+using var onnxWalkLifetime = onnxWalk;
 
 using var cts = new CancellationTokenSource();
 // SIGINT/SIGTERM でプロセス即時終了を抑止し、キャンセル経由で制御ループを正常停止させる。

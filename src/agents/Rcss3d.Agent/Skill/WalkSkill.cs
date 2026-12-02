@@ -14,7 +14,7 @@ public readonly record struct WalkFootTarget(Vector3 Ankle, double YawDeg);
 /// 1 歩行周期 = 2 ステップ（偶数ステップ: 左支持・右遊脚、奇数ステップ: 右支持・左遊脚）。
 /// 関節角は内部表現のまま出力し、<c>JointSymmetry</c> による反転は通信層だけが行う。
 /// </summary>
-public sealed class WalkSkill : ISkill
+public sealed class WalkSkill : IWalkSkill
 {
     /// <summary>起動時の足首高さの下限を決める脚の伸展率（IK が膝伸び切りでクランプしない範囲）。</summary>
     private const double StartupMaxExtension = 0.96;

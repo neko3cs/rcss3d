@@ -62,6 +62,12 @@ public sealed record AgentOptions
     /// <summary>歩行パラメータ JSON のパス（<c>--walk-params</c>）。<c>null</c> なら既定値。</summary>
     public string? WalkParamsPath { get; init; }
 
+    /// <summary>
+    /// 学習済み歩行方策 ONNX のパス（<c>--walk-onnx</c>）。指定すると IK 歩行（<c>WalkSkill</c>）の代わりに <c>OnnxWalkSkill</c> を使う。
+    /// <c>--walk</c> または <c>--soccer</c> と併用する。<c>null</c> なら従来どおり IK 歩行。
+    /// </summary>
+    public string? WalkOnnxPath { get; init; }
+
     /// <summary>キックパラメータ JSON のパス（<c>--kick-params</c>）。<c>null</c> なら既定値。</summary>
     public string? KickParamsPath { get; init; }
 
@@ -73,7 +79,7 @@ public sealed record AgentOptions
 
     /// <summary>使い方の表示文字列。</summary>
     public const string Usage =
-        "Usage: Rcss3d.Agent [--host <host>] [--port <port>] [--team <name>] [--unum <1-11>] [--type <0-4>] [--beam <x> <y> <rot>] [--no-draw] [--draw-host <host>] [--draw-port <port>] [--fall-test <front|back|left|right>] [--head-track] [--walk <forward> <sideways> <turn>] [--soccer] [--fat-proxy] [--walk-params <path>] [--kick-params <path>] [--getup-params <path>] [--dump-default-params <walk|kick|getup>]";
+        "Usage: Rcss3d.Agent [--host <host>] [--port <port>] [--team <name>] [--unum <1-11>] [--type <0-4>] [--beam <x> <y> <rot>] [--no-draw] [--draw-host <host>] [--draw-port <port>] [--fall-test <front|back|left|right>] [--head-track] [--walk <forward> <sideways> <turn>] [--soccer] [--fat-proxy] [--walk-params <path>] [--walk-onnx <path>] [--kick-params <path>] [--getup-params <path>] [--dump-default-params <walk|kick|getup>]";
 
     /// <summary>コマンドライン引数を解析する。</summary>
     /// <exception cref="ArgumentException">未知のオプション、値の欠落、または範囲外・不正な値。</exception>
@@ -99,6 +105,7 @@ public sealed record AgentOptions
                 "--soccer" => options with { Soccer = true },
                 "--fat-proxy" => options with { FatProxy = true },
                 "--walk-params" => options with { WalkParamsPath = ValidatePath(Next(), "--walk-params") },
+                "--walk-onnx" => options with { WalkOnnxPath = ValidatePath(Next(), "--walk-onnx") },
                 "--kick-params" => options with { KickParamsPath = ValidatePath(Next(), "--kick-params") },
                 "--getup-params" => options with { GetUpParamsPath = ValidatePath(Next(), "--getup-params") },
                 "--dump-default-params" => options with { DumpDefaultParams = ValidateDumpTarget(Next()) },
@@ -109,7 +116,23 @@ public sealed record AgentOptions
                 _ => throw new ArgumentException($"Unknown option '{args[i]}'."),
             };
         }
-        return options;
+        return ValidateCombination(options);
+    }
+
+    /// <summary>オプション間の整合性を検証する（<c>--walk-onnx</c> は歩行を使うモードでのみ意味があり、FatProxy とは併用できない）。</summary>
+    private static AgentOptions ValidateCombination(AgentOptions options)
+    {
+        if (options.WalkOnnxPath is null)
+        {
+            return options;
+        }
+        if (options.Walk is null && !options.Soccer)
+        {
+            throw new ArgumentException("--walk-onnx requires --walk or --soccer.");
+        }
+        return options.FatProxy
+            ? throw new ArgumentException("--walk-onnx cannot be combined with --fat-proxy (it needs joint control).")
+            : options;
     }
 
     /// <summary>[<paramref name="min"/>, <paramref name="max"/>] の整数として解析する。</summary>

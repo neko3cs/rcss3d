@@ -31,16 +31,18 @@ public sealed class BasicDecisionMaker : IDecisionMaker
         GetUpBack = new KeyframeSkill("GetUpBack", GetUpMotions.GetUpBack(type.TypeId, getUp), getUpGain);
         GetUpSide = new KeyframeSkill("GetUpSide", GetUpMotions.Flip(getUp), getUpGain);
         _fallTest = fallTest is not null ? new FallTestSkill(fallTest) : null;
-        Walk = walkCommand is { } command
-            ? new WalkSkill(tuning.Walk ?? WalkParameters.ForRobotType(type.TypeId)) { TargetCommand = command }
-            : null;
+        if (walkCommand is { } command)
+        {
+            Walk = tuning.WalkOverride ?? new WalkSkill(tuning.Walk ?? WalkParameters.ForRobotType(type.TypeId));
+            Walk.TargetCommand = command;
+        }
     }
 
     /// <summary>手を振るデモスキル（既定動作）。</summary>
     public ISkill Wave { get; } = new WaveSkill();
 
-    /// <summary>IK 歩行スキル（F-11）。歩行指令が無ければ <c>null</c>。</summary>
-    public WalkSkill? Walk { get; }
+    /// <summary>歩行スキル（F-11 の IK 歩行、または <c>--walk-onnx</c> の ONNX 方策）。歩行指令が無ければ <c>null</c>。</summary>
+    public IWalkSkill? Walk { get; }
 
     /// <summary>うつ伏せからの起き上がり。</summary>
     public ISkill GetUpFront { get; }
