@@ -8,7 +8,7 @@ from gymnasium.utils.env_checker import check_env
 
 from rl import spec
 from rl.agent_client import Sensors
-from rl.env import EnvConfig, Rcss3dWalkEnv, TorsoPose
+from rl.env import EnvConfig, MonitorGateway, Rcss3dWalkEnv, TorsoPose
 
 DT = spec.CONTROL_PERIOD
 
@@ -57,8 +57,8 @@ class FakeMonitor:
         self.placed.append((unum, side, xy, yaw_deg, z))
         self.origin, self.yaw0 = xy, yaw_deg if self.fixed_yaw is None else self.fixed_yaw
 
-    def torso_pose(self, min_time=None):
-        t = self.agent.time if min_time is None else min_time
+    def torso_pose(self):
+        t = self.agent.time
         elapsed = t - self.origin_time
         pos = (self.origin[0] + self.velocity[0] * elapsed, self.origin[1] + self.velocity[1] * elapsed, self.z)
         return TorsoPose(t, pos, self.yaw0 + self.yaw_rate * elapsed)
@@ -166,3 +166,48 @@ def test_close_closes_both_links_and_gymnasium_checker_passes():
     assert agent.closed and monitor.closed
     assert math.isfinite(env.reset(seed=0)[0].sum())  # 再 reset で再接続できる
     assert agent.connects == 2
+
+
+def test_step_holds_previous_velocity_when_monitor_frame_is_unchanged():
+    """モニター 25 Hz vs エージェント 50 Hz で同一時刻のフレームが続く奇数ステップでも速度が 0 に落ちない。"""
+    agent = FakeAgent()
+
+    class HalfRateMonitor(FakeMonitor):
+        def torso_pose(self):
+            # 0.04s 刻みでしか更新しない（奇数 0.02s ステップでは前回と同じ時刻・位置を返す）
+            quantized = math.floor(self.agent.time / 0.04 + 1e-9) * 0.04
+            pos = (self.origin[0] + self.velocity[0] * quantized, self.origin[1] + self.velocity[1] * quantized, self.z)
+            return TorsoPose(quantized, pos, self.yaw0)
+
+    monitor = HalfRateMonitor(agent, velocity=(0.5, 0.0))
+    config = EnvConfig(stand_probability=0.0, command_low=(1, 0, 0), command_high=(1, 0, 0), settle_steps=2, episode_steps=10)
+    env = Rcss3dWalkEnv(agent, monitor, config)
+    env.reset(seed=0)
+    # ステップ 1: 0.04 → 0.06（quantized = 0.04、更新なし）
+    # ステップ 2: 0.06 → 0.08（quantized = 0.08、速度 0.5 を計測）
+    # ステップ 3: 0.08 → 0.10（quantized = 0.08、更新なし → 0.5 を引き継ぐ）
+    env.step(np.zeros(spec.ACT_DIM))
+    _, _, _, _, even_info = env.step(np.zeros(spec.ACT_DIM))
+    _, _, _, _, odd_info = env.step(np.zeros(spec.ACT_DIM))
+    assert even_info["velocity"][0] == pytest.approx(0.5, abs=1e-3)
+    assert odd_info["velocity"][0] == pytest.approx(0.5, abs=1e-3)
+
+
+def test_monitor_gateway_drains_buffered_frames_and_returns_latest_pose():
+    """MonitorGateway が実サーバーの MonitorClient.drain() と wait_until() を正しく使い分ける。"""
+    from monitor.tests.test_client import FakeMonitorServer
+    from monitor.tests.test_tracker import FIELD, agent_nodes, rsg
+
+    # 試合時刻 0.04 のエージェント姿勢を送り、drain でブロックせず取得できることを確認
+    server = FakeMonitorServer([rsg(FIELD, agent_nodes(-2.5, 0.5, 30, "matLeft", 2))])
+    gw = MonitorGateway("127.0.0.1", server.port, unum=2, side="Left", timeout=2.0)
+    try:
+        gw.connect()
+        pose = gw.torso_pose()
+        assert pose.pos == pytest.approx((-2.5, 0.5, 0.38))
+        assert pose.yaw_deg == pytest.approx(30.0)
+        # 追加フレームが無くてもブロックせず同じ姿勢を返す（同期モードの奇数ステップ相当）
+        assert gw.torso_pose() == pose
+    finally:
+        gw.close()
+    server.join()

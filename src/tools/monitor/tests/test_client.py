@@ -108,3 +108,20 @@ def test_reconnect_resets_decoder_pending_and_tracker():
     assert client.tracker.time == 1.0
     client.close()
     second.join()
+
+
+def test_drain_consumes_all_buffered_messages_without_blocking():
+    server = FakeMonitorServer(["((time 0.04))", "((time 0.08))", "((time 0.12))"])
+    with MonitorClient("127.0.0.1", server.port, timeout=2) as client:
+        client.wait_until(lambda t: t.time is not None, timeout=2)
+        # 残りのフレームをすべて読み切るまで待ってから drain の非ブロッキング挙動も確認する
+        client.wait_until(lambda t: t.time == 0.12, timeout=2)
+        assert client.drain().time == 0.12  # 追加フレームが無くてもブロックしない
+    server.join()
+
+    # すでに _pending に積まれた複数フレームを 1 回の drain で最新まで反映する
+    server2 = FakeMonitorServer(["((time 1.0))", "((time 2.0))"])
+    with MonitorClient("127.0.0.1", server2.port, timeout=2) as client:
+        client._pending.extend(["((time 0.5))", "((time 0.75))"])
+        assert client.drain().time >= 0.75
+    server2.join()

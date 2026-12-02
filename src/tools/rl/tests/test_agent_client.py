@@ -71,6 +71,8 @@ def test_effector_message_inverts_only_flipped_joints_at_the_boundary_and_ends_w
         expected = "-1.5" if name in FLIPPED else "1.5"
         assert f"({effector_name(name)} {expected})" in message
     assert "-0" not in build_effector_message({"llj1": -0.0})
+    assert build_effector_message({"llj1": 1e-5}) == "(lle1 0.00001)(syn)"
+    assert build_effector_message({"llj1": 1e-7}) == "(lle1 0)(syn)"
 
 
 class FakeAgentServer:

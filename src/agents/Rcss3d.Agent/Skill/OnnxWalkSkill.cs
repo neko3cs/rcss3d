@@ -198,8 +198,12 @@ public sealed class OnnxWalkSkill : IWalkSkill, IDisposable
         {
             throw new OnnxWalkException($"ONNX model '{path}' has no tensor named '{name}' (found: {string.Join(", ", metadata.Keys)}).");
         }
+        if (!node.IsTensor)
+        {
+            throw new OnnxWalkException($"ONNX node '{name}' in '{path}' must be a tensor.");
+        }
         var dims = node.Dimensions;
-        if (!node.IsTensor || node.ElementType != typeof(float) || dims.Length != 2 || dims[1] != width || (dims[0] != 1 && dims[0] >= 0))
+        if (node.ElementType != typeof(float) || dims.Length != 2 || dims[1] != width || (dims[0] != 1 && dims[0] >= 0))
         {
             throw new OnnxWalkException(
                 $"ONNX tensor '{name}' in '{path}' must be float32 [batch, {width}] (got {node.ElementType.Name} [{string.Join(", ", dims)}]).");

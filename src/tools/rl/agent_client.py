@@ -120,12 +120,18 @@ def joint_velocities(
     return velocities
 
 
+def _format_velocity(value: float) -> str:
+    """小数 5 桁の固定小数表記（指数表記と `-0` を避ける。.NET `EffectorBuilder` の `0.#####` と同じ）。"""
+    text = f"{value:.5f}".rstrip("0").rstrip(".")
+    return "0" if text in ("", "-0") else text
+
+
 def build_effector_message(velocities: Mapping[str, float]) -> str:
     """論理座標の関節速度からエフェクタ S 式を作る（5 関節はここで符号反転）。末尾は必ず `(syn)`。"""
     parts = []
     for name, velocity in velocities.items():
         server_velocity = apply_joint_symmetry(name, velocity) + 0.0  # -0 を 0 にする
-        parts.append(f"({effector_name(name)} {server_velocity:.5g})")
+        parts.append(f"({effector_name(name)} {_format_velocity(server_velocity)})")
     return "".join(parts) + "(syn)"
 
 
