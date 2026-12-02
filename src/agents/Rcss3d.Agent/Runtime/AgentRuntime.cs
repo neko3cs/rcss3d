@@ -206,7 +206,7 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
         {
             _effectors.AddProxyKick(EffectorBuilder.ProxyMaxKickPower, kickDirection - _world.SelfPose.YawDeg, ProxyKickElevationDeg);
         }
-        else if (skill is WalkSkill walk)
+        else if (skill is IWalkSkill walk)
         {
             var cmd = walk.TargetCommand;
             _effectors.AddProxyDash(

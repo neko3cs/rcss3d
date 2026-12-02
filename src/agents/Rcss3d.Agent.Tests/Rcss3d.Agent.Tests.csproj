@@ -14,6 +14,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- ONNX 歩行スキルのテスト用フィクスチャ（make rl-fixtures で再生成）と、Python 側と共有する観測・行動の契約 JSON。 -->
+    <None Include="Fixtures\*.onnx" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\rl\contract.json" Link="Fixtures\contract.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="Shouldly" />
     <Using Include="Xunit" />
   </ItemGroup>

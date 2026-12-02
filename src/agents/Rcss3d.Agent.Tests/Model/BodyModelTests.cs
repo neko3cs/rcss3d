@@ -23,6 +23,47 @@ public static class BodyModelTests
         }
     }
 
+    public class 足圧センサーを保持する
+    {
+        private const string Contact = "(HJ (n hj1) (ax 1))(FRP (n lf) (c 0.01 0.02 0.03) (f 1 2 30))(FRP (n rf) (c -0.01 0 0) (f 0 0 25))";
+
+        [Fact]
+        public void 左右の足圧を足の名前で保持する()
+        {
+            var body = new BodyModel(RobotType.Nao());
+
+            body.Update(Parse(Contact));
+
+            body.LeftFootForce.ShouldNotBeNull().Force.Z.ShouldBe(30f);
+            body.RightFootForce.ShouldNotBeNull().Force.Z.ShouldBe(25f);
+        }
+
+        [Fact]
+        public void 関節角を含むフレームに足圧が無ければ接触なしとして消す()
+        {
+            var body = new BodyModel(RobotType.Nao());
+            body.Update(Parse(Contact));
+
+            body.Update(Parse("(HJ (n hj1) (ax 2))(FRP (n rf) (c 0 0 0) (f 0 0 9))"));
+
+            body.LeftFootForce.ShouldBeNull();
+            body.RightFootForce.ShouldNotBeNull().Force.Z.ShouldBe(9f);
+        }
+
+        [Fact]
+        public void 関節角を含まないフレームでは足圧を持ち越しタイプ4の分割足は無視する()
+        {
+            var body = new BodyModel(RobotType.Nao(4));
+            body.Update(Parse(Contact));
+
+            body.Update(Acc(0, 0, 9.81));
+            body.Update(Parse("(HJ (n hj1) (ax 3))(FRP (n lf1) (c 0 0 0) (f 0 0 7))"));
+
+            body.LeftFootForce.ShouldBeNull(); // lf1 は契約外
+            body.RightFootForce.ShouldBeNull();
+        }
+    }
+
     public class 平滑化と連続判定で姿勢状態を確定する
     {
         [Fact]

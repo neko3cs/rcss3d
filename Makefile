@@ -1,4 +1,4 @@
-.PHONY: help server server-fast stop roboviz demo-agent agent agent-build agent-test tools-test monitor-smoke cmaes team match-11v11
+.PHONY: help server server-fast stop roboviz demo-agent agent agent-build agent-test tools-test monitor-smoke cmaes rl-train rl-export rl-fixtures team match-11v11
 
 AGENT_SLN := src/agents/Rcss3d.Agents.slnx
 AGENT_PROJ := src/agents/Rcss3d.Agent
@@ -26,6 +26,7 @@ endif
 COMPOSE := $(DOCKER) compose -f src/server/compose.yaml
 COMPOSE_FAST := $(COMPOSE) -f src/server/compose.fast.yaml
 TOOLS_PROJ := src/tools
+ONNX_FIXTURES := src/agents/Rcss3d.Agent.Tests/Fixtures
 
 help: ## コマンド一覧を表示
 ifeq ($(OS),Windows_NT)
@@ -59,13 +60,25 @@ agent-test: ## .NET 11 エージェントのテストを実行
 	cd src/agents && $(DOTNET) test
 
 tools-test: ## Python ツール (src/tools) の単体テストを実行
-	uv run --project $(TOOLS_PROJ) --group cmaes pytest $(TOOLS_PROJ)
+	uv run --project $(TOOLS_PROJ) --group cmaes --group rl pytest $(TOOLS_PROJ)
 
 monitor-smoke: ## モニターポート 3200 の疎通確認（要サーバー起動、SMOKE_ARGS で引数指定）
 	uv run --project $(TOOLS_PROJ) python $(TOOLS_PROJ)/monitor/monitor_smoke.py $(SMOKE_ARGS)
 
 cmaes: ## CMA-ES でパラメータ最適化（要 make agent-build とサーバー起動、CMAES_ARGS で引数指定。例: CMAES_ARGS="--task walk"）
 	uv run --project $(TOOLS_PROJ) --group cmaes python $(TOOLS_PROJ)/cmaes/run_cmaes.py $(CMAES_ARGS)
+
+rl-train: ## PPO（左右対称性拡張）で歩行方策を学習（要サーバー、RL_ARGS で引数指定。例: RL_ARGS="--total-timesteps 200000 --export-onnx"）
+	uv run --project $(TOOLS_PROJ) --group rl python $(TOOLS_PROJ)/rl/train_ppo.py $(RL_ARGS)
+
+rl-export: ## 学習済み PPO を ONNX へ書き出し（RL_ARGS で引数指定。例: RL_ARGS="--model runs/rl/ppo/model.zip --out walk.onnx"）
+	uv run --project $(TOOLS_PROJ) --group rl python $(TOOLS_PROJ)/rl/export_onnx.py $(RL_ARGS)
+
+rl-fixtures: ## .NET テスト用の極小 ONNX フィクスチャを再生成
+	uv run --project $(TOOLS_PROJ) --group rl python -W ignore $(TOOLS_PROJ)/rl/export_onnx.py --fresh --seed 0 --net-arch 16 --action-scale 60 --out $(ONNX_FIXTURES)/walk_policy_tiny.onnx
+	uv run --project $(TOOLS_PROJ) --group rl python -W ignore $(TOOLS_PROJ)/rl/export_onnx.py --constant 0.5 --out $(ONNX_FIXTURES)/walk_policy_const.onnx
+	uv run --project $(TOOLS_PROJ) --group rl python -W ignore $(TOOLS_PROJ)/rl/export_onnx.py --constant nan --out $(ONNX_FIXTURES)/walk_policy_nan.onnx
+	uv run --project $(TOOLS_PROJ) --group rl python -W ignore $(TOOLS_PROJ)/rl/export_onnx.py --constant 0 --act-dim 3 --out $(ONNX_FIXTURES)/walk_policy_bad_shape.onnx
 
 team: agent-build ## 1 チーム分（既定 11 体）の .NET 11 エージェントを起動
 	$(LAUNCH_TEAM) --team "$(TEAM)" --players "$(PLAYERS)" $(AGENT_ARGS)

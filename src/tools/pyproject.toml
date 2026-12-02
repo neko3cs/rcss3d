@@ -8,6 +8,15 @@ dependencies = []
 [dependency-groups]
 dev = ["pytest>=8"]
 cmaes = ["cma>=4"]
+rl = [
+    "numpy>=1.24",
+    "gymnasium>=0.29",
+    "torch>=2.2",
+    "stable-baselines3>=2.3",
+    "onnx>=1.16",
+    "onnxruntime>=1.18",
+    "onnxscript>=0.1",
+]
 
 [tool.uv]
 package = false
