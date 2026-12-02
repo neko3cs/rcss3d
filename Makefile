@@ -1,4 +1,4 @@
-.PHONY: help server server-fast stop roboviz demo-agent agent agent-build agent-test tools-test monitor-smoke team match-11v11
+.PHONY: help server server-fast stop roboviz demo-agent agent agent-build agent-test tools-test monitor-smoke cmaes team match-11v11
 
 AGENT_SLN := src/agents/Rcss3d.Agents.slnx
 AGENT_PROJ := src/agents/Rcss3d.Agent
@@ -59,10 +59,13 @@ agent-test: ## .NET 11 エージェントのテストを実行
 	cd src/agents && $(DOTNET) test
 
 tools-test: ## Python ツール (src/tools) の単体テストを実行
-	uv run --project $(TOOLS_PROJ) pytest $(TOOLS_PROJ)
+	uv run --project $(TOOLS_PROJ) --group cmaes pytest $(TOOLS_PROJ)
 
 monitor-smoke: ## モニターポート 3200 の疎通確認（要サーバー起動、SMOKE_ARGS で引数指定）
 	uv run --project $(TOOLS_PROJ) python $(TOOLS_PROJ)/monitor/monitor_smoke.py $(SMOKE_ARGS)
+
+cmaes: ## CMA-ES でパラメータ最適化（要 make agent-build とサーバー起動、CMAES_ARGS で引数指定。例: CMAES_ARGS="--task walk"）
+	uv run --project $(TOOLS_PROJ) --group cmaes python $(TOOLS_PROJ)/cmaes/run_cmaes.py $(CMAES_ARGS)
 
 team: agent-build ## 1 チーム分（既定 11 体）の .NET 11 エージェントを起動
 	$(LAUNCH_TEAM) --team "$(TEAM)" --players "$(PLAYERS)" $(AGENT_ARGS)
