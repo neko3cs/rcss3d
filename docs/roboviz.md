@@ -1,16 +1,20 @@
 # RoboViz 起動・操作メモ
 
-**RoboViz**（v2.1.1）を `/Applications/RoboViz.app` から起動して `rcssserver3d` へ接続するためのメモです。
+**RoboViz**（v2.1.1）を起動して `rcssserver3d` へ接続するためのメモです。
 
 ## 起動方法
 
 ### 1. コマンドラインから起動（推奨）
 
 ```bash
+# macOS
 /Applications/RoboViz.app/Contents/MacOS/launcher --serverPort=3200
+
+# Windows（リポジトリ直下の RoboViz/ に展開した場合）
+RoboViz\bin\roboviz.bat --serverPort=3200
 ```
 
-ルートディレクトリから `make roboviz` でも起動できます。
+ルートディレクトリから `make roboviz` でも起動できます（macOS / Windows 共通）。
 
 > **Note:** RoboViz v2.x のデフォルトポートは MuJoCo 版（`rcssservermj`）向けの `60001` です。`rcssserver3d` に接続する際はポートを `3200` にする必要があります。
 

@@ -1,8 +1,10 @@
-# 環境構築・実行手順（Apple Silicon Mac）
+# 環境構築・実行手順（macOS / Windows）
 
-Apple Silicon Mac 上で **SimSpark (`rcssserver3d`)**、**RoboViz**、および **.NET エージェント（`src/agents/Rcss3d.Agent`）** をビルド・実行するための手順です。
+Apple Silicon Mac および Windows 上で **SimSpark (`rcssserver3d`)**、**RoboViz**、および **.NET エージェント（`src/agents/Rcss3d.Agent`）** をビルド・実行するための手順です。
 
 ## 前提ツール
+
+### macOS（Apple Silicon）
 
 - **Docker**（Docker Desktop または OrbStack）
 - **Java 17+**（Temurin 等、RoboViz v2.x の実行に必要）
@@ -13,17 +15,35 @@ Apple Silicon Mac 上で **SimSpark (`rcssserver3d`)**、**RoboViz**、および
 
 > **Note:** `/usr/local/share/dotnet` に別バージョンの .NET SDK が入っており `DOTNET_ROOT` がそちらを向いている場合でも、`Makefile` の `make agent*` ターゲットはデフォルトで Homebrew 版（`/opt/homebrew/opt/dotnet/libexec`）を使用します。環境に応じて `AGENT_DOTNET_ROOT` / `AGENT_DOTNET_BIN` で上書きできます。
 
+### Windows
+
+- **Docker**: Docker Desktop または **WSL 内の Docker**
+  - `Makefile` は Windows にネイティブの `docker` が無い場合、自動で `wsl docker` にフォールバックします（明示指定する場合は `DOCKER="wsl -d <Distro> docker"` 等で上書き可能）。
+- **Make**: GnuWin32 Make（`grep` / `awk` などの追加 Unix ツールは不要）
+  ```powershell
+  winget install GnuWin32.Make
+  ```
+- **Java 17+**: Eclipse Temurin 17（RoboViz v2.x の実行に必要）
+  ```powershell
+  winget install EclipseAdoptium.Temurin.17.JDK
+  ```
+- **.NET 11 SDK**: PATH 上の `dotnet` をそのまま使用します（`AGENT_DOTNET_BIN` で上書き可能）。
+
+> **Note:** `winget` で `GnuWin32.Make` や `Temurin 17` をインストールした直後は、PATH 反映のためターミナルを開き直してから `make` / `java -version` を実行してください。
+
 ---
 
 ## 1. シミュレータサーバー（`rcssserver3d`）
 
-公式 Docker イメージを `linux/amd64` エミュレーションで動かします。
+公式 Docker イメージ（`linux/amd64`）を起動します（Apple Silicon Mac ではエミュレーションで動作します）。
 
 ```bash
 docker pull --platform linux/amd64 rcss3d/rcssserver3d:latest
 ```
 
-起動・停止はリポジトリルートで以下を実行します。
+> **Note:** WSL 内の Docker を使う場合は `wsl docker pull --platform linux/amd64 rcss3d/rcssserver3d:latest`（または初回 `make server` 時の自動 pull）で取得されます。
+
+起動・停止はリポジトリルートで以下を実行します（macOS / Windows 共通）。
 
 ```bash
 make server   # rcssserver3d を起動（TCP 3100 / Monitor 3200）
@@ -35,17 +55,27 @@ make stop     # コンテナを停止・削除
 ## 2. 3D ビューア（RoboViz）
 
 - **配布元**: [magmaOffenburg/RoboViz Releases](https://github.com/magmaOffenburg/RoboViz/releases)
-- **使用バージョン**: v2.1.1（`RoboViz-macOS.zip`）
+- **使用バージョン**: v2.1.1（macOS: `RoboViz-macOS.zip` / Windows: `RoboViz-Windows.zip`）
 
 ### 配置・起動手順
 
+#### macOS
 1. 上記リリースページから `RoboViz-macOS.zip` をダウンロードして展開する。
 2. 展開された `RoboViz.app` を `/Applications/` フォルダへ移動する。
 3. 別ターミナルで以下を実行して起動する。
    ```bash
    make roboviz
    ```
-4. ポート設定やショートカットの詳細は [roboviz.md](./roboviz.md) を参照。
+
+#### Windows
+1. 上記リリースページから `RoboViz-Windows.zip` をダウンロードし、リポジトリ直下の `RoboViz/` フォルダ（`RoboViz/bin/roboviz.bat` が配置される形）に展開する（`RoboViz/` は `.gitignore` 対象）。
+2. 別ターミナルで以下を実行して起動する。
+   ```powershell
+   make roboviz
+   ```
+   - 別の場所に展開した場合は `make roboviz ROBOVIZ_BIN="C:\path\to\roboviz.bat"` で上書きできます。
+
+ポート設定やショートカットの詳細は [roboviz.md](./roboviz.md) を参照してください。
 
 ---
 
