@@ -56,18 +56,19 @@ public static class RoleAssignment
     /// </summary>
     /// <param name="players">自分を含む味方。</param>
     /// <param name="ball">ボール位置（m）。不明なら <c>null</c>（チェイサーなし、フォーメーションはボールが原点にあるとみなす）。</param>
-    public static RoleAssignmentResult Assign(IReadOnlyList<TeamPlayer> players, Vector2? ball)
+    /// <param name="tactics">戦術係数。<c>null</c> なら <see cref="TacticsParameters.Default"/>。</param>
+    public static RoleAssignmentResult Assign(IReadOnlyList<TeamPlayer> players, Vector2? ball, TacticsParameters? tactics = null)
     {
         var valid = players
             .Where(p => p.Unum is >= 1 and <= Formation.SlotCount && float.IsFinite(p.Position.X) && float.IsFinite(p.Position.Y))
             .DistinctBy(p => p.Unum)
             .OrderBy(p => p.Unum)
             .ToList();
-        var slots = Formation.ComputeSlots(ball ?? Vector2.Zero);
+        var slots = Formation.ComputeSlots(ball ?? Vector2.Zero, tactics);
         var roles = new Dictionary<int, AssignedRole>();
 
         int? chaser = null;
-        if (ball is { } b && SelectChaser(valid, b) is { } c)
+        if (ball is { } b && SelectChaser(valid, b, (tactics ?? TacticsParameters.Default).FallenPenalty) is { } c)
         {
             chaser = c.Unum;
             roles[c.Unum] = new AssignedRole(c.Unum, TeamRole.Chaser, b, null);
@@ -108,7 +109,7 @@ public static class RoleAssignment
     /// チェイサーを選ぶ。候補はフィールドプレーヤー全員と、ボールが自陣ペナルティエリア内にあるか他に選手がいなければ GK。
     /// コストはボールまでの距離 + 転倒ペナルティで、同コストなら背番号の小さい方（入力は背番号順）。候補がいなければ <c>null</c>。
     /// </summary>
-    private static TeamPlayer? SelectChaser(IReadOnlyList<TeamPlayer> players, Vector2 ball)
+    private static TeamPlayer? SelectChaser(IReadOnlyList<TeamPlayer> players, Vector2 ball, double fallenPenalty)
     {
         var goalkeeperEligible = IsInOwnPenaltyArea(ball) || players.All(p => p.Unum == GoalkeeperUnum);
         TeamPlayer? best = null;
@@ -119,7 +120,7 @@ public static class RoleAssignment
             {
                 continue;
             }
-            var cost = Vector2.Distance(p.Position, ball) + (p.IsFallen ? FallenPenalty : 0.0);
+            var cost = Vector2.Distance(p.Position, ball) + (p.IsFallen ? fallenPenalty : 0.0);
             if (cost < bestCost)
             {
                 best = p;

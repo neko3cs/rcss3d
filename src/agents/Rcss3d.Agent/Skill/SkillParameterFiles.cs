@@ -8,6 +8,11 @@ namespace Rcss3d.Agent.Skill;
 /// <summary>外部 JSON から読み込める（検証可能な）スキルパラメータ。</summary>
 public interface ISkillParameters
 {
+    /// <summary>型固有の追加検証（範囲・相関）。既定では何もしない。違反時は <see cref="SkillParameterException"/> をスローする。</summary>
+    /// <exception cref="SkillParameterException">範囲外・不整合な値があるとき。</exception>
+    void Validate()
+    {
+    }
 }
 
 /// <summary>JSON 読み込み・検証に失敗したときの例外（<see cref="Exception.Message"/> にファイルと原因を含む）。</summary>
@@ -122,5 +127,6 @@ public static class SkillParameterFiles
                 throw new SkillParameterException($"Parameter '{char.ToLowerInvariant(name[0])}{name[1..]}' is out of range (got {value}).");
             }
         }
+        parameters.Validate();
     }
 }
