@@ -48,4 +48,9 @@ public sealed record BallState
     /// <summary>ボールが止まる水平位置を予測する。<see cref="EstimatedPosition"/> が無ければ <c>null</c>。</summary>
     public Vector2? PredictStopPosition() =>
         EstimatedPosition is { } p ? BallPredictor.StopPosition(p, Velocity) : null;
+
+    /// <summary>現在から、ボールが直線 <c>x = </c><paramref name="targetX"/> を横切る時刻と y 座標を予測する。<see cref="EstimatedPosition"/> が無い・届かなければ <c>null</c>。</summary>
+    /// <param name="targetX">横切りを調べる直線の x（m）。</param>
+    public LineCrossing? PredictXCrossing(double targetX) =>
+        EstimatedPosition is { } p ? BallPredictor.PredictXCrossing(p, Velocity, targetX) : null;
 }

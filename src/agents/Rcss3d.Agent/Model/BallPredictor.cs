@@ -2,6 +2,11 @@ using System.Numerics;
 
 namespace Rcss3d.Agent.Model;
 
+/// <summary>ボールが直線 <c>x = 定数</c> を横切る予測（GK のシュート予測に使う）。</summary>
+/// <param name="TimeSeconds">横切るまでの時間（s、基準時刻から）。</param>
+/// <param name="Y">横切る点の y 座標（m）。</param>
+public readonly record struct LineCrossing(double TimeSeconds, double Y);
+
 /// <summary>
 /// ボール軌道予測（F-08）。直近の観測（サーバー時刻とフィールド座標）から最小二乗で速度を推定し、
 /// 転がり抵抗による速度の指数減衰（FCP <c>ball_predictor.cpp</c> の抵抗 <c>a = k1·v² + k2·v</c> の線形項 <c>k2 = −1</c>）で
@@ -133,6 +138,44 @@ public sealed class BallPredictor
 
     /// <summary>位置 <paramref name="position"/>・速度 <paramref name="velocity"/> のボールが止まる位置（<c>p + v / k</c>）。</summary>
     public static Vector2 StopPosition(Vector2 position, Vector2 velocity) => position + (velocity / (float)DecayRate);
+
+    /// <summary>最新観測の位置・速度から、ボールが直線 <c>x = </c><paramref name="targetX"/> を横切る時刻と y 座標を予測する。観測が無ければ <c>null</c>。</summary>
+    /// <param name="targetX">横切りを調べる直線の x（m）。</param>
+    public LineCrossing? PredictXCrossing(double targetX) =>
+        _samples.Count > 0 ? PredictXCrossing(_samples[^1].Position, Velocity, targetX) : null;
+
+    /// <summary>
+    /// 指数減衰軌道 <c>p(t) = p + v·(1 − e^(−k·t)) / k</c> が直線 <c>x = </c><paramref name="targetX"/> を横切る時刻と y 座標を解析的に求める。
+    /// 非有限値・x 方向に静止・逆方向・停止位置が直線に届かない場合は <c>null</c>、すでに直線上なら時刻 0 を返す。
+    /// </summary>
+    /// <param name="position">現在のボール位置（m）。</param>
+    /// <param name="velocity">現在のボール速度（m/s）。</param>
+    /// <param name="targetX">横切りを調べる直線の x（m）。</param>
+    public static LineCrossing? PredictXCrossing(Vector2 position, Vector2 velocity, double targetX)
+    {
+        if (!float.IsFinite(position.X) || !float.IsFinite(position.Y) || !float.IsFinite(velocity.X) || !float.IsFinite(velocity.Y) || !double.IsFinite(targetX))
+        {
+            return null;
+        }
+        var dx = targetX - position.X;
+        if (Math.Abs(dx) <= 1e-6)
+        {
+            return new LineCrossing(0.0, position.Y);
+        }
+        if (Math.Abs(velocity.X) < 1e-6)
+        {
+            return null;
+        }
+        // x(t) = x0 + vx·(1 − e^(−k·t)) / k = targetX ⇔ 1 − e^(−k·t) = s。s ∈ (0, 1) のときだけ有限時間で届く。
+        var s = DecayRate * dx / velocity.X;
+        if (s <= 0.0 || s >= 1.0)
+        {
+            return null;
+        }
+        var t = -Math.Log(1.0 - s) / DecayRate;
+        var y = position.Y + (velocity.Y * dx / velocity.X);
+        return new LineCrossing(t, y);
+    }
 
     /// <summary>
     /// 履歴の最小二乗直線の傾き（履歴の平均時刻における速度）を最新観測時刻まで減衰させて返す。
