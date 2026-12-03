@@ -8,12 +8,21 @@
     ... train_ppo.py --command-mode omni --resume runs/rl/ppo/model.zip --total-timesteps 1000000 --export-onnx
 
 事前に `make server-fast` で高速モードのサーバーを起動しておく（エージェントポート 3100・モニターポート 3200 に接続する）。
+並列学習（`--num-envs N`）では環境 i がポート `3100 + i` / `3200 + i` へ接続する。`--spawn-servers` で N 台の
+高速サーバーコンテナを自動起動し、終了時に削除する:
+
+    ... train_ppo.py --num-envs 4 --spawn-servers --total-timesteps 1000000 --export-onnx
+
 書き出した ONNX は `Rcss3d.Agent --walk-onnx <path>`（`--walk` または `--soccer` と併用）で使う。
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import copy
+import functools
+import subprocess
 import sys
 from pathlib import Path
 from typing import Callable
@@ -23,10 +32,13 @@ if __package__ in (None, ""):  # スクリプト直接実行時は src/tools を
 
 import gymnasium as gym
 from stable_baselines3.common.callbacks import BaseCallback
+from stable_baselines3.common.monitor import Monitor
+from stable_baselines3.common.vec_env import SubprocVecEnv, VecEnv
 
 from rl.agent_client import AgentClient
 from rl.env import COMMAND_MODES, EnvConfig, MonitorGateway, Rcss3dWalkEnv
 from rl.export_onnx import export_policy
+from rl.server_pool import FastServerPool
 from rl.symmetry import SymmetricPPO
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -60,6 +72,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--log-std-init", type=float, default=-1.0, help="行動分布の初期 log 標準偏差（新規学習時のみ。-1.0 で std≈0.37）")
     p.add_argument("--resume", type=Path, default=None, metavar="ZIP", help="学習済み SymmetricPPO（model.zip）から継続学習する")
     p.add_argument("--checkpoint-freq", type=int, default=0, metavar="STEPS", help="STEPS ごとに <save-dir>/checkpoints/model_<steps>.zip を保存（0 で無効）")
+    p.add_argument("--num-envs", type=int, default=1, help="並列環境数。環境 i はポート agent-port + i / monitor-port + i へ接続（1 更新 = n_steps × num_envs ステップ）")
+    p.add_argument("--spawn-servers", action="store_true", help="num-envs 台の高速 rcssserver3d コンテナを自動起動し、終了時に削除する")
+    p.add_argument("--docker-image", default="rcss3d/rcssserver3d:latest", help="--spawn-servers で起動するイメージ")
     add_env_args(p)
     return p
 
@@ -82,7 +97,8 @@ class StepCheckpoint(BaseCallback):
             path = self.save_dir / f"model_{self.model.num_timesteps}.zip"
             self.model.save(path)
             self.saved.append(path)
-            self._next += self.freq
+            while self.model.num_timesteps >= self._next:  # 並列環境では 1 ステップで num_envs 進むため区切りを複数跨ぎうる
+                self._next += self.freq
         return True
 
 
@@ -93,7 +109,25 @@ def make_env(args: argparse.Namespace) -> Rcss3dWalkEnv:
     return Rcss3dWalkEnv(agent, monitor, config)
 
 
-def train(args: argparse.Namespace, env: gym.Env) -> dict[str, Path]:
+EnvBuilder = Callable[[argparse.Namespace], gym.Env]
+
+
+def _make_worker_env(args: argparse.Namespace, rank: int, env_builder: EnvBuilder = make_env) -> gym.Env:
+    """`SubprocVecEnv` のワーカー `rank` 用の環境。spawn でも pickle できるようトップレベル関数にしている。"""
+    worker_args = copy.copy(args)
+    worker_args.agent_port = args.agent_port + rank
+    worker_args.monitor_port = args.monitor_port + rank
+    return Monitor(env_builder(worker_args))
+
+
+def make_vec_env(args: argparse.Namespace, env_builder: EnvBuilder = make_env) -> gym.Env | VecEnv:
+    """`num_envs == 1` なら単一環境（従来どおり）、2 以上ならポートをずらした `SubprocVecEnv` を返す。"""
+    if args.num_envs == 1:
+        return Monitor(env_builder(args))
+    return SubprocVecEnv([functools.partial(_make_worker_env, args, rank, env_builder) for rank in range(args.num_envs)])
+
+
+def train(args: argparse.Namespace, env: gym.Env | VecEnv) -> dict[str, Path]:
     """`env` で学習し、モデル（と任意で ONNX）を `save_dir` へ保存して出力パスを返す。
 
     `--resume` 時は保存済みモデルのハイパーパラメータ（n_steps・batch_size・学習率など）を引き継ぎ、
@@ -128,16 +162,30 @@ def train(args: argparse.Namespace, env: gym.Env) -> dict[str, Path]:
     return outputs
 
 
-def main(argv: list[str] | None = None, env_factory: Callable[[argparse.Namespace], gym.Env] = make_env) -> int:
+def main(
+    argv: list[str] | None = None,
+    env_factory: EnvBuilder = make_env,
+    pool_factory: Callable[..., FastServerPool] = FastServerPool,
+) -> int:
     args = build_parser().parse_args(argv)
-    env = env_factory(args)
+    if args.num_envs < 1:
+        print(f"--num-envs must be >= 1 (got {args.num_envs})", file=sys.stderr)
+        return 2
     try:
-        outputs = train(args, env)
-    except (ConnectionError, TimeoutError, OSError) as exc:
+        with contextlib.ExitStack() as stack:
+            if args.spawn_servers:
+                stack.enter_context(pool_factory(args.num_envs, args.agent_port, args.monitor_port, host=args.host, image=args.docker_image))
+            vec_env = make_vec_env(args, env_factory)
+            try:
+                outputs = train(args, vec_env)
+            finally:
+                vec_env.close()
+    except (ConnectionError, TimeoutError, OSError, EOFError) as exc:  # EOFError: SubprocVecEnv のワーカーが接続失敗で終了した場合
         print(f"Server connection error: {exc}", file=sys.stderr)
         return 1
-    finally:
-        env.close()
+    except subprocess.CalledProcessError as exc:  # --spawn-servers の docker 起動失敗
+        print(f"Failed to start server containers: {' '.join(exc.cmd)}: {(exc.stderr or '').strip()}", file=sys.stderr)
+        return 1
     for name, path in outputs.items():
         print(f"Saved {name}: {path}")
     return 0
