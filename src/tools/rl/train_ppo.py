@@ -14,6 +14,11 @@
     ... train_ppo.py --num-envs 4 --spawn-servers --total-timesteps 1000000 --export-onnx
 
 書き出した ONNX は `Rcss3d.Agent --walk-onnx <path>`（`--walk` または `--soccer` と併用）で使う。
+
+残差学習（解析的 IK 歩行＋PPO の残差 ±15°）は `--base-mode ik_walk`（`--walk-params presets/cmaes/walk_type0.json` で
+CMA-ES 済みの歩行パラメータを使える）。ONNX には `base_mode` が埋め込まれ、.NET 側が自動で残差推論に切り替える:
+
+    ... train_ppo.py --base-mode ik_walk --walk-params presets/cmaes/walk_type0.json --total-timesteps 1000000 --export-onnx
 """
 
 from __future__ import annotations
@@ -36,7 +41,7 @@ from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import SubprocVecEnv, VecEnv
 
 from rl.agent_client import AgentClient
-from rl.env import COMMAND_MODES, EnvConfig, MonitorGateway, Rcss3dWalkEnv
+from rl.env import BASE_MODES, COMMAND_MODES, EnvConfig, MonitorGateway, Rcss3dWalkEnv
 from rl.export_onnx import export_policy
 from rl.server_pool import FastServerPool
 from rl.symmetry import SymmetricPPO
@@ -55,6 +60,8 @@ def add_env_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--team", default="RL")
     p.add_argument("--unum", type=int, default=2)
     p.add_argument("--type", type=int, default=None, dest="robot_type", choices=range(5), help="NAO 異種タイプ 0-4")
+    p.add_argument("--base-mode", choices=BASE_MODES, default="neutral", help="行動の基準（neutral: 中立姿勢 / ik_walk: IK 歩行への残差）")
+    p.add_argument("--walk-params", type=Path, default=None, metavar="JSON", help="ik_walk の歩行パラメータ（例: presets/cmaes/walk_type0.json）")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -102,8 +109,22 @@ class StepCheckpoint(BaseCallback):
         return True
 
 
+def warn_unused_walk_params(args: argparse.Namespace) -> None:
+    """`--walk-params` は ik_walk でしか使わないため、neutral で指定されたら stderr に警告する（挙動は変えない）。"""
+    if args.base_mode == "neutral" and args.walk_params is not None:
+        print(f"warning: --walk-params {args.walk_params} is ignored because --base-mode is 'neutral'", file=sys.stderr)
+
+
 def make_env(args: argparse.Namespace) -> Rcss3dWalkEnv:
-    config = EnvConfig(team=args.team, unum=args.unum, episode_steps=args.episode_steps, command_mode=args.command_mode)
+    config = EnvConfig(
+        team=args.team,
+        unum=args.unum,
+        episode_steps=args.episode_steps,
+        command_mode=args.command_mode,
+        base_mode=args.base_mode,
+        walk_params_path=args.walk_params,
+        robot_type=args.robot_type or 0,
+    )
     agent = AgentClient(args.host, args.agent_port, args.team, args.unum, args.robot_type)
     monitor = MonitorGateway(args.host, args.monitor_port, args.unum, config.side)
     return Rcss3dWalkEnv(agent, monitor, config)
@@ -158,7 +179,7 @@ def train(args: argparse.Namespace, env: gym.Env | VecEnv) -> dict[str, Path]:
     model.save(outputs["model"])
     if args.export_onnx is not None:
         onnx_path = Path(args.export_onnx) if args.export_onnx else args.save_dir / "walk_policy.onnx"
-        outputs["onnx"] = export_policy(model, onnx_path)
+        outputs["onnx"] = export_policy(model, onnx_path, base_mode=args.base_mode)
     return outputs
 
 
@@ -171,6 +192,7 @@ def main(
     if args.num_envs < 1:
         print(f"--num-envs must be >= 1 (got {args.num_envs})", file=sys.stderr)
         return 2
+    warn_unused_walk_params(args)
     try:
         with contextlib.ExitStack() as stack:
             if args.spawn_servers:

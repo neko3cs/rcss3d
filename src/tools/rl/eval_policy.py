@@ -4,6 +4,7 @@
 
 事前に `make server-fast` でサーバーを起動しておく。エピソードごとに直立時間（s）・前進距離（m、開始時の向き基準）・
 最大横ブレ（m）・転倒の有無・累積報酬を測り、平均などの集計を表と JSON で出力する。
+`--base-mode` を省略した `.onnx` は、モデルの `metadata_props` の `base_mode`（neutral / ik_walk）で環境を自動設定する。
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import gymnasium as gym
 import numpy as np
 
 from rl.spec import CONTROL_PERIOD
-from rl.train_ppo import add_env_args, make_env
+from rl.train_ppo import add_env_args, make_env, warn_unused_walk_params
 
 
 class Policy(Protocol):
@@ -43,6 +44,15 @@ def load_policy(path: Path) -> Policy:
         model = SymmetricPPO.load(path, device="cpu")
         return lambda obs: model.predict(obs, deterministic=True)[0]
     raise ValueError(f"unsupported policy file (expected .onnx or .zip): {path}")
+
+
+def resolve_base_mode(path: Path) -> str:
+    """`.onnx` は `metadata_props` の `base_mode`、それ以外（`.zip`・未作成のファイル）は `"neutral"`。"""
+    if path.suffix == ".onnx" and path.is_file():
+        from rl.export_onnx import read_base_mode
+
+        return read_base_mode(path)
+    return "neutral"
 
 
 @dataclass(frozen=True)
@@ -111,7 +121,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--command", type=float, nargs=3, default=None, metavar=("FWD", "SIDE", "TURN"), help="固定の速度指令（省略時は --command-mode で生成）")
     p.add_argument("--json", type=Path, default=None, dest="json_out", metavar="PATH", help="集計とエピソード結果を JSON で保存")
     add_env_args(p)
-    p.set_defaults(episode_steps=750)  # 15 秒（docs/learning.md §5.4 の .NET 評価と同じ長さ）
+    # episode_steps=750: 15 秒（docs/learning.md §5.4 の .NET 評価と同じ長さ）。base_mode=None: .onnx のメタデータから自動判別（.zip は neutral）
+    p.set_defaults(episode_steps=750, base_mode=None)
     return p
 
 
@@ -124,6 +135,9 @@ def main(
     if args.episodes < 1:
         print("error: --episodes must be >= 1", file=sys.stderr)
         return 2
+    if args.base_mode is None:
+        args.base_mode = resolve_base_mode(args.policy)
+    warn_unused_walk_params(args)
     policy = policy_loader(args.policy)
     env = env_factory(args)
     try:
@@ -134,7 +148,7 @@ def main(
     finally:
         env.close()
     summary = summarize(results)
-    report = {"policy": str(args.policy), "command": args.command, "summary": summary, "episodes": [asdict(r) for r in results]}
+    report = {"policy": str(args.policy), "base_mode": args.base_mode, "command": args.command, "summary": summary, "episodes": [asdict(r) for r in results]}
     print(format_table(results, summary))
     print(json.dumps(report, ensure_ascii=False))
     if args.json_out is not None:

@@ -3,9 +3,12 @@
     uv run --project src/tools --group rl python src/tools/rl/export_onnx.py --model runs/rl/ppo/model.zip --out walk.onnx
     uv run --project src/tools --group rl python src/tools/rl/export_onnx.py --fresh --net-arch 16 --out tiny.onnx  # 煙テスト用
     uv run --project src/tools --group rl python src/tools/rl/export_onnx.py --constant 0.5 --out const.onnx  # 出力が一定のテスト用
+    uv run --project src/tools --group rl python src/tools/rl/export_onnx.py --model model.zip --base-mode ik_walk --out residual.onnx
 
 入力名 `obs`（`[N, OBS_DIM]`）、出力名 `action`（`[N, ACT_DIM]`、[-1, 1] にクリップ済み）。バッチ次元は動的。
 書き出し後に onnxruntime の出力が PyTorch と一致することを検証する。.NET の `OnnxWalkSkill` が読み込む。
+`metadata_props` の `base_mode`（`"neutral"` | `"ik_walk"`）で、行動が中立姿勢基準か IK 歩行への残差かを示す
+（.NET `OnnxWalkSkill` と `eval_policy.py` が自動判別する）。
 """
 
 from __future__ import annotations
@@ -27,6 +30,8 @@ from rl.spec import ACT_DIM, OBS_DIM
 INPUT_NAME = "obs"
 OUTPUT_NAME = "action"
 OPSET = 17
+BASE_MODE_KEY = "base_mode"
+BASE_MODES = ("neutral", "ik_walk")
 
 
 class ContractEnv(gym.Env):
@@ -71,8 +76,40 @@ def build_untrained_model(seed: int = 0, net_arch: tuple[int, ...] = (64, 64), a
     return model
 
 
-def export_policy(model: PPO, path: str | Path, verify: bool = True) -> Path:
-    """方策を ONNX へ書き出し、`verify` なら PyTorch との一致を検証する。"""
+def _check_base_mode(base_mode: str) -> None:
+    if base_mode not in BASE_MODES:
+        raise ValueError(f"base_mode must be one of {BASE_MODES}, got {base_mode!r}")
+
+
+def write_base_mode(path: str | Path, base_mode: str) -> None:
+    """ONNX の `metadata_props` に `base_mode` を書き込む（既存の値は置き換える）。"""
+    import onnx
+
+    _check_base_mode(base_mode)
+    model = onnx.load(str(path))
+    kept = [p for p in model.metadata_props if p.key != BASE_MODE_KEY]
+    del model.metadata_props[:]
+    model.metadata_props.extend(kept)
+    prop = model.metadata_props.add()
+    prop.key, prop.value = BASE_MODE_KEY, base_mode
+    onnx.save(model, str(path))
+
+
+def read_base_mode(path: str | Path) -> str:
+    """ONNX の `metadata_props` から `base_mode` を読む（無ければ `"neutral"`）。"""
+    import onnx
+
+    model = onnx.load(str(path), load_external_data=False)
+    for prop in model.metadata_props:
+        if prop.key == BASE_MODE_KEY:
+            _check_base_mode(prop.value)
+            return prop.value
+    return "neutral"
+
+
+def export_policy(model: PPO, path: str | Path, verify: bool = True, base_mode: str = "neutral") -> Path:
+    """方策を ONNX へ書き出し（`metadata_props` に `base_mode` を埋め込む）、`verify` なら PyTorch との一致を検証する。"""
+    _check_base_mode(base_mode)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     actor = ActorMean(model.policy.to("cpu")).eval()
@@ -87,15 +124,17 @@ def export_policy(model: PPO, path: str | Path, verify: bool = True) -> Path:
         opset_version=OPSET,
         dynamo=False,
     )
+    write_base_mode(path, base_mode)
     if verify:
         verify_parity(model, path)
     return path
 
 
-def build_constant_policy(path: str | Path, value: float, act_dim: int = ACT_DIM) -> Path:
+def build_constant_policy(path: str | Path, value: float, act_dim: int = ACT_DIM, base_mode: str = "neutral") -> Path:
     """どんな観測でも全成分が `value` の行動を返す極小モデル（.NET の結合テスト用フィクスチャ。`nan`・不正な `act_dim` も作れる）。"""
     from onnx import TensorProto, checker, helper, numpy_helper
 
+    _check_base_mode(base_mode)
     weight = numpy_helper.from_array(np.zeros((OBS_DIM, act_dim), dtype=np.float32), "w")
     bias = numpy_helper.from_array(np.full((act_dim,), value, dtype=np.float32), "b")
     graph = helper.make_graph(
@@ -107,6 +146,7 @@ def build_constant_policy(path: str | Path, value: float, act_dim: int = ACT_DIM
     )
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", OPSET)])
     model.ir_version = 8
+    helper.set_model_props(model, {BASE_MODE_KEY: base_mode})
     checker.check_model(model)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -140,14 +180,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--net-arch", type=int, nargs="+", default=[64, 64], help="--fresh の隠れ層サイズ")
     p.add_argument("--action-scale", type=float, default=1.0, help="--fresh のアクター出力層の重み倍率")
     p.add_argument("--act-dim", type=int, default=ACT_DIM, help="--constant の出力次元（契約違反モデルの作成用）")
+    p.add_argument("--base-mode", choices=BASE_MODES, default="neutral", help="行動の基準（neutral: 中立姿勢 / ik_walk: IK 歩行への残差）")
     args = p.parse_args(argv)
 
     if args.constant is not None:
-        out = build_constant_policy(args.out, args.constant, args.act_dim)
+        out = build_constant_policy(args.out, args.constant, args.act_dim, args.base_mode)
     else:
         model = PPO.load(args.model, device="cpu") if args.model else build_untrained_model(args.seed, tuple(args.net_arch), args.action_scale)
-        out = export_policy(model, args.out)
-    print(f"Exported {out} ({out.stat().st_size} bytes)")
+        out = export_policy(model, args.out, base_mode=args.base_mode)
+    print(f"Exported {out} ({out.stat().st_size} bytes, base_mode={args.base_mode})")
     return 0
 
 

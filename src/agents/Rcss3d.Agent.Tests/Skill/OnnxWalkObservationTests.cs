@@ -6,7 +6,7 @@ using static Rcss3d.Agent.Tests.TestFrames;
 
 namespace Rcss3d.Agent.Tests.Skill;
 
-/// <summary>観測ベクトル（43 次元 float32）の並び・単位・欠損処理。<c>src/tools/rl/spec.py</c> の <c>pack_observation</c> と同じ並びを検証する。</summary>
+/// <summary>観測ベクトル（45 次元 float32）の並び・単位・欠損処理。<c>src/tools/rl/spec.py</c> の <c>pack_observation</c> と同じ並びを検証する。</summary>
 public static class OnnxWalkObservationTests
 {
     /// <summary>度をラジアンの float にする。</summary>
@@ -91,6 +91,28 @@ public static class OnnxWalkObservationTests
             obs[0].ShouldBe(0f);
             obs[OnnxWalkContract.JointNames.ToList().IndexOf("llj3")].ShouldBe(Rad(10), 1e-6f);
             obs.Count(v => v == 99f).ShouldBe(0); // 以前の内容を残さない
+        }
+
+        [Theory]
+        [InlineData(0.0, 0.0, 1.0)]
+        [InlineData(0.25, 1.0, 0.0)]
+        [InlineData(0.5, 0.0, -1.0)]
+        [InlineData(0.75, -1.0, 0.0)]
+        [InlineData(double.NaN, 0.0, 1.0)]
+        public void 歩行位相はsinとcosで末尾2要素に入る(double phase, double sin, double cos)
+        {
+            var obs = OnnxWalkObservation.Build(OnnxFixtures.BodyWithAllSensors(), WalkCommand.Stop, phase);
+
+            obs[OnnxWalkContract.PhaseOffset].ShouldBe((float)sin, 1e-6f);
+            obs[OnnxWalkContract.PhaseOffset + 1].ShouldBe((float)cos, 1e-6f);
+        }
+
+        [Fact]
+        public void 位相の既定は0でsin0cos1になる()
+        {
+            var obs = OnnxWalkObservation.Build(OnnxFixtures.BodyWithAllSensors(), WalkCommand.Stop);
+
+            obs[43..45].ShouldBe([0f, 1f]);
         }
 
         [Fact]
