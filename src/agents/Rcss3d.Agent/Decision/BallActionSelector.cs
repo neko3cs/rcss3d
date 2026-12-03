@@ -79,6 +79,12 @@ public static class BallActionSelector
     /// <summary>横蹴りを検討する、自機とボールの距離の上限（m）。遠ければ通常どおり回り込む。</summary>
     public const double SideKickSelectDistance = 1.5;
 
+    /// <summary>
+    /// 自機とボールの距離がこれ（m）以下なら、横蹴りの判定の基準を自機からボールへの向きではなく胴体の向きにする。
+    /// キック領域ではボールが蹴り足の前（胴体の中心線から横）にあるため、自機からボールへの向きは胴体の向きから 25〜56° ずれる。
+    /// </summary>
+    public const double SideKickUseYawDistance = 0.4;
+
     /// <summary>横蹴りを選ぶ、自機からボールへの向きと狙う方向とのずれの下限（deg）。</summary>
     public const double SideKickMinAngleDeg = 35.0;
 
@@ -113,15 +119,16 @@ public static class BallActionSelector
         var t = tactics ?? TacticsParameters.Default;
         var opponents = world.Opponents.Select(p => p.Position2D).Where(IsFinite).ToList();
         var self = world.SelfPose.HasEstimate ? world.SelfPose.Position2D : (Vector2?)null;
+        var selfYaw = world.SelfPose.HasEstimate ? world.SelfPose.YawDeg : (double?)null;
 
         if (SelectShotTarget(ball, opponents, t) is { } shot)
         {
-            var kick = allowSideKick ? SelectSideKick(self, ball, shot, previousKick) ?? KickKind.PowerShot : KickKind.PowerShot;
+            var kick = allowSideKick ? SelectSideKick(self, ball, shot, previousKick, selfYaw) ?? KickKind.PowerShot : KickKind.PowerShot;
             return new BallActionPlan(BallActionKind.Shoot, ball, shot, kick);
         }
         if (SelectPassReceiver(world, ball, selfUnum, opponents, t) is { } receiver)
         {
-            var kick = allowSideKick ? SelectSideKick(self, ball, receiver.Position, previousKick) ?? KickKind.Pass : KickKind.Pass;
+            var kick = allowSideKick ? SelectSideKick(self, ball, receiver.Position, previousKick, selfYaw) ?? KickKind.Pass : KickKind.Pass;
             return new BallActionPlan(BallActionKind.Pass, ball, receiver.Position, kick, receiver.Unum);
         }
         if (allowDribble && SelectDribbleTarget(ball, opponents, t) is { } dribble)
@@ -236,23 +243,28 @@ public static class BallActionSelector
     /// [<see cref="SideKickMinAngleDeg"/>, <see cref="SideKickMaxAngleDeg"/>] ずれていれば <see cref="KickKind.SideLeft"/>、
     /// 右へずれていれば <see cref="KickKind.SideRight"/>（前サイクルと同じ横蹴りなら範囲を <see cref="SideKickHysteresisDeg"/> 広げる）。
     /// 自機の位置が不明・ボールから <see cref="SideKickSelectDistance"/> より遠い・範囲外なら <c>null</c>（前方キック）。
+    /// ボールが <see cref="SideKickUseYawDistance"/> 以内で <paramref name="selfYawDeg"/> が分かれば、基準を胴体の向きにする
+    /// （蹴り足の前のボールで基準がずれ、整った前方キックや横蹴りを取り消さないため）。
     /// </summary>
     /// <param name="self">自機の位置（m）。不明なら <c>null</c>。</param>
     /// <param name="ball">ボール位置（m）。</param>
     /// <param name="target">狙う地点（m）。</param>
     /// <param name="previousKick">前サイクルに選んだキック。</param>
-    public static KickKind? SelectSideKick(Vector2? self, Vector2 ball, Vector2 target, KickKind? previousKick = null)
+    /// <param name="selfYawDeg">自機の胴体の向き（deg）。不明なら <c>null</c>（常に自機からボールへの向きを基準にする）。</param>
+    public static KickKind? SelectSideKick(Vector2? self, Vector2 ball, Vector2 target, KickKind? previousKick = null, double? selfYawDeg = null)
     {
         if (self is not { } s)
         {
             return null;
         }
         var distance = Vector2.Distance(s, ball);
-        if (distance < 1e-3f || distance > SideKickSelectDistance || Vector2.Distance(ball, target) < 1e-3f)
+        var useYaw = selfYawDeg is not null && distance <= SideKickUseYawDistance;
+        if ((!useYaw && distance < 1e-3f) || distance > SideKickSelectDistance || Vector2.Distance(ball, target) < 1e-3f)
         {
             return null;
         }
-        var delta = Pose3D.NormalizeDeg(PathPlanner.DirectionDeg(ball, target) - PathPlanner.DirectionDeg(s, ball));
+        var reference = useYaw ? selfYawDeg!.Value : PathPlanner.DirectionDeg(s, ball);
+        var delta = Pose3D.NormalizeDeg(PathPlanner.DirectionDeg(ball, target) - reference);
         var candidate = delta > 0.0 ? KickKind.SideLeft : KickKind.SideRight;
         var margin = previousKick == candidate ? SideKickHysteresisDeg : 0.0;
         var magnitude = Math.Abs(delta);
