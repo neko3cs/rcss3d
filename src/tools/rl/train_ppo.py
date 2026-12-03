@@ -109,6 +109,12 @@ class StepCheckpoint(BaseCallback):
         return True
 
 
+def warn_unused_walk_params(args: argparse.Namespace) -> None:
+    """`--walk-params` は ik_walk でしか使わないため、neutral で指定されたら stderr に警告する（挙動は変えない）。"""
+    if args.base_mode == "neutral" and args.walk_params is not None:
+        print(f"warning: --walk-params {args.walk_params} is ignored because --base-mode is 'neutral'", file=sys.stderr)
+
+
 def make_env(args: argparse.Namespace) -> Rcss3dWalkEnv:
     config = EnvConfig(
         team=args.team,
@@ -186,6 +192,7 @@ def main(
     if args.num_envs < 1:
         print(f"--num-envs must be >= 1 (got {args.num_envs})", file=sys.stderr)
         return 2
+    warn_unused_walk_params(args)
     try:
         with contextlib.ExitStack() as stack:
             if args.spawn_servers:

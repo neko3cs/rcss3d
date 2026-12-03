@@ -96,3 +96,12 @@ def test_base_mode_and_walk_params_options_reach_the_env_and_the_onnx_metadata(t
 
     assert main([*QUICK, "--save-dir", str(tmp_path), "--export-onnx", "--base-mode", "ik_walk"], env_factory=lambda _: RandomObsEnv()) == 0
     assert read_base_mode(tmp_path / "walk_policy.onnx") == "ik_walk"
+
+
+def test_walk_params_with_neutral_base_mode_warns_but_still_trains(tmp_path, capsys):
+    params = tmp_path / "walk.json"
+    params.write_text("{}", encoding="utf-8")
+    assert main([*QUICK, "--save-dir", str(tmp_path), "--walk-params", str(params)], env_factory=lambda _: RandomObsEnv()) == 0
+    assert "--walk-params" in capsys.readouterr().err
+    assert main([*QUICK, "--save-dir", str(tmp_path), "--base-mode", "ik_walk", "--walk-params", str(params)], env_factory=lambda _: RandomObsEnv()) == 0
+    assert "--walk-params" not in capsys.readouterr().err

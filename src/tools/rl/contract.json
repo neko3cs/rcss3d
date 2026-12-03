@@ -77,8 +77,8 @@
     30.0,
     30.0
   ],
-  "residual_action_scale_deg": 15.0,
-  "residual_head_scale_deg": 10.0,
+  "residualActionScaleDeg": 15.0,
+  "residualHeadScaleDeg": 10.0,
   "neutralPhasePeriod": 0.52,
   "jointLimitsDeg": [
     [

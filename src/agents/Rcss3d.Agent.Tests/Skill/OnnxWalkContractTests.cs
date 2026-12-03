@@ -61,8 +61,8 @@ public static class OnnxWalkContractTests
         {
             var c = Contract;
 
-            c.GetProperty("residual_action_scale_deg").GetDouble().ShouldBe(OnnxWalkContract.ResidualActionScaleDeg);
-            c.GetProperty("residual_head_scale_deg").GetDouble().ShouldBe(OnnxWalkContract.ResidualHeadScaleDeg);
+            c.GetProperty("residualActionScaleDeg").GetDouble().ShouldBe(OnnxWalkContract.ResidualActionScaleDeg);
+            c.GetProperty("residualHeadScaleDeg").GetDouble().ShouldBe(OnnxWalkContract.ResidualHeadScaleDeg);
             c.GetProperty("neutralPhasePeriod").GetDouble().ShouldBe(OnnxWalkContract.NeutralPhasePeriod);
         }
 
