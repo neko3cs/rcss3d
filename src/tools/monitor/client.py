@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import select
 import socket
 import time
@@ -13,6 +14,17 @@ from .tracker import MonitorTracker
 
 DEFAULT_HOST = "localhost"
 DEFAULT_PORT = 3200
+
+
+def field_yaw_to_move_rot(field_yaw_deg: float) -> float:
+    """フィールド向き（0° = +x）を rcssserver3d `(move x y z deg)` の deg（= field_yaw - 90°）へ変換し (-180, 180] に正規化する。
+
+    非有限値はそのまま返し、`agent_command` 側の検証で弾かせる。
+    """
+    if not math.isfinite(field_yaw_deg):
+        return field_yaw_deg
+    deg = (field_yaw_deg - 90.0) % 360.0
+    return deg - 360.0 if deg > 180.0 else deg
 
 
 class MonitorClient:
@@ -58,7 +70,8 @@ class MonitorClient:
         self.send(ball_command(pos, vel))
 
     def set_agent(self, unum: int, team: str, pos: Iterable[float], rot: float | None = None) -> None:
-        self.send(agent_command(unum, team, pos, rot))
+        """`rot` はフィールド向き（0° = +x、反時計回り正。`AgentState.yaw_deg` と同じ基準）。"""
+        self.send(agent_command(unum, team, pos, None if rot is None else field_yaw_to_move_rot(rot)))
 
     def set_play_mode(self, mode: str) -> None:
         self.send(play_mode_command(mode))

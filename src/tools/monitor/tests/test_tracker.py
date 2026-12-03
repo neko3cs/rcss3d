@@ -10,6 +10,11 @@ def slt(x=0.0, y=0.0, z=0.0, yaw_deg=0.0):
     return f"(SLT {c} {s} 0 0 {-s} {c} 0 0 0 0 1 0 {x} {y} {z} 1)"
 
 
+def torso_slt(x=0.0, y=0.0, z=0.0, heading_deg=0.0):
+    """SimSpark NAO 胴体 TRF。ローカル +Y が正面・+X が右なので、正面 heading は Z 回転 heading-90°。"""
+    return slt(x, y, z, heading_deg - 90.0)
+
+
 PLAY_MODES = "BeforeKickOff KickOff_Left KickOff_Right PlayOn KickIn_Left"
 
 HEADER_FULL = (
@@ -21,7 +26,7 @@ HEADER_FULL = (
 def agent_nodes(x, y, yaw, team="matLeft", unum=1):
     """胴体 TRF + メッシュ補正 TRF + StaticMesh（実機の並び）。"""
     return (
-        f"(nd TRF {slt(x, y, 0.38, yaw)}"
+        f"(nd TRF {torso_slt(x, y, 0.38, yaw)}"
         f"(nd TRF {slt()}(nd StaticMesh (setVisible 1) (load models/naobody0.obj) (sSc 0.1 0.1 0.1)"
         f"(resetMaterials matNum{unum} {team} matType0 naowhite))))"
     )
@@ -70,6 +75,28 @@ def test_rsg_ball_and_agents_with_team_and_unum():
     assert right.pos == pytest.approx((4, -2, 0.38)) and abs(right.yaw_deg) == pytest.approx(180)
 
 
+@pytest.mark.parametrize("heading", [0.0, 90.0, -90.0, 180.0])
+def test_agent_yaw_is_torso_forward_heading(heading):
+    t = MonitorTracker()
+    t.feed(rsg(FIELD, agent_nodes(0, 0, heading)))
+    (agent,) = t.agents()
+    diff = (agent.yaw_deg - heading + 180.0) % 360.0 - 180.0  # 180° と -180° を同一視する
+    assert diff == pytest.approx(0.0, abs=1e-9)
+
+
+def test_agent_placed_facing_plus_x_reports_zero_yaw():
+    """実機: +x 向き（set_agent(rot=0) = (move .. -90)）の胴体 SLT は局所 +X=(0,-1)（右）, 局所 +Y=(1,0)（正面）。"""
+    torso = "(SLT 0 -1 0 0 1 0 0 0 0 0 1 0 -3 0 0.38 1)"
+    nodes = (
+        f"(nd TRF {torso}(nd TRF {slt()}(nd StaticMesh (load models/naobody0.obj)"
+        "(resetMaterials matNum1 matLeft matType0 naowhite))))"
+    )
+    t = MonitorTracker()
+    t.feed(rsg(FIELD, nodes))
+    (agent,) = t.agents()
+    assert agent.yaw_deg == pytest.approx(0.0, abs=1e-9)
+
+
 def test_world_position_composes_parent_transforms():
     nested = (
         f"(nd TRF {slt(10, 0, 0, 90)}"  # 親: (10,0,0) で 90° 回転
@@ -88,7 +115,7 @@ def test_rds_diff_updates_transforms_by_position_and_keeps_unchanged_nodes():
         "((time 0.04)(play_mode 3))(RDS 0 1)("
         "(nd(nd StaticMesh))"
         f"(nd {slt(1.5, -0.5, 0.04)}(nd StaticMesh))"
-        f"(nd {slt(-2.5, 1.5, 0.38, 45)}(nd(nd StaticMesh))))"
+        f"(nd {torso_slt(-2.5, 1.5, 0.38, 45)}(nd(nd StaticMesh))))"
     )
     t.feed(rds)
     assert t.time == 0.04 and t.play_mode == "PlayOn"
