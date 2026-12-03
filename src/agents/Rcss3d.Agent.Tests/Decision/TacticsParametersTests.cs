@@ -80,6 +80,10 @@ public static class TacticsParametersTests
         [InlineData("passMaxDistance", 15.1)]
         [InlineData("passMinAdvance", -2.1)]
         [InlineData("passMinAdvance", 5.1)]
+        [InlineData("shootMaxDistance", 1.9)]
+        [InlineData("shootMaxDistance", 20.1)]
+        [InlineData("dribbleLookAhead", 0.4)]
+        [InlineData("dribbleLookAhead", 6.1)]
         public void 範囲外の値はエラーになる(string key, double value)
         {
             var json = string.Create(CultureInfo.InvariantCulture, $$"""{ "{{key}}": {{value}} }""");
@@ -247,6 +251,25 @@ public static class TacticsParametersTests
 
             isPass.ShouldBeFalse();
             target.ShouldBe(SoccerDecisionMaker.OpponentGoal);
+        }
+
+        [Fact]
+        public void シュートの射程を広げると遠くからでもシュートを選ぶ()
+        {
+            List<Vector2> opponents = [];
+            var ball = new Vector2(2f, 0f); // 相手ゴールまで 13 m
+
+            BallActionSelector.SelectShotTarget(ball, opponents, TacticsParameters.Default).ShouldBeNull();
+            BallActionSelector.SelectShotTarget(ball, opponents, new TacticsParameters { ShootMaxDistance = 14.0 }).ShouldBe(SoccerDecisionMaker.OpponentGoal);
+        }
+
+        [Fact]
+        public void ドリブルの先読み距離を縮めると遠い相手を無視して正面へ運ぶ()
+        {
+            List<Vector2> opponents = [new Vector2(1.8f, 0f)];
+
+            BallActionSelector.SelectDribbleTarget(Vector2.Zero, opponents, TacticsParameters.Default).ShouldNotBe(SoccerDecisionMaker.OpponentGoal);
+            BallActionSelector.SelectDribbleTarget(Vector2.Zero, opponents, new TacticsParameters { DribbleLookAhead = 1.0 }).ShouldBe(SoccerDecisionMaker.OpponentGoal);
         }
 
         [Fact]

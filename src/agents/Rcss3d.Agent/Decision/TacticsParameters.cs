@@ -4,7 +4,7 @@ namespace Rcss3d.Agent.Decision;
 
 /// <summary>
 /// チーム戦術（F-13・F-18）の連続パラメータ。フォーメーションの基準位置オフセットとボール追従比率、チェイサー選出の転倒ペナルティ、
-/// パス・シュート判定の閾値を外部 JSON から調整できる。既定値は従来の定数と同値。
+/// パス・シュート・ドリブル判定（<see cref="BallActionSelector"/>）の閾値を外部 JSON から調整できる。既定値は従来の定数と同値。
 /// </summary>
 public sealed record TacticsParameters : ISkillParameters
 {
@@ -59,6 +59,12 @@ public sealed record TacticsParameters : ISkillParameters
     /// <summary>パスの受け手がボールよりこの距離（m）以上前にいること（[-2, 5]）。</summary>
     public double PassMinAdvance { get; init; } = 1.0;
 
+    /// <summary>シュートを選ぶボールから相手ゴール中央までの距離の上限（m、[2, 20]）。これより遠ければパス・ドリブルを検討する。</summary>
+    public double ShootMaxDistance { get; init; } = 8.0;
+
+    /// <summary>ドリブルの進路が空いているか判定する、ボールから前方への距離（m、[0.5, 6]）。</summary>
+    public double DribbleLookAhead { get; init; } = 2.0;
+
     /// <summary>各係数の範囲と <see cref="PassMinDistance"/> &lt; <see cref="PassMaxDistance"/> を検証する。</summary>
     /// <exception cref="SkillParameterException">範囲外、または最短距離が最長距離以上のとき。</exception>
     public void Validate()
@@ -79,6 +85,8 @@ public sealed record TacticsParameters : ISkillParameters
         Check(nameof(PassMinDistance), PassMinDistance, 0.5, 5.0);
         Check(nameof(PassMaxDistance), PassMaxDistance, 3.0, 15.0);
         Check(nameof(PassMinAdvance), PassMinAdvance, -2.0, 5.0);
+        Check(nameof(ShootMaxDistance), ShootMaxDistance, 2.0, 20.0);
+        Check(nameof(DribbleLookAhead), DribbleLookAhead, 0.5, 6.0);
         if (PassMinDistance >= PassMaxDistance)
         {
             throw new SkillParameterException(

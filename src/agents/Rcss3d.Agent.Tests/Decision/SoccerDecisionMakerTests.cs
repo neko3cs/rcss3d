@@ -14,6 +14,9 @@ public static class SoccerDecisionMakerTests
     /// <summary>カメラ（首 0° のとき胴体原点の真上 0.16 m）から見たボール位置を胴体基準の位置から作る。</summary>
     private static readonly Vector3 CameraAboveTorso = new(0f, 0f, 0.16f);
 
+    /// <summary>シュートの射程（<see cref="TacticsParameters.ShootMaxDistance"/>）内に入る自機の x（m）。</summary>
+    private const double ShootX = 8.0;
+
     /// <summary>首が 0° で直立が確定した身体モデル。</summary>
     private static BodyModel UprightBodyWithHead()
     {
@@ -166,10 +169,11 @@ public static class SoccerDecisionMakerTests
             var decision = new SoccerDecisionMaker(RobotType.Nao());
             var offset = SoccerDecisionMaker.KickBallOffset;
 
-            decision.SelectSkill(Scene(body, (-2, 0, 0), new Vector3(offset.X, offset.Y, -0.36f)), body).ShouldBeSameAs(decision.Kick);
+            // シュートの射程内（ゴールまで約 7 m）で進路が空いているので強シュートを蹴る。
+            decision.SelectSkill(Scene(body, (ShootX, 0, 0), new Vector3(offset.X, offset.Y, -0.36f)), body).ShouldBeSameAs(decision.PowerShot);
 
             decision.State.ShouldBe(SoccerState.Kicking);
-            decision.Kick.Interruptible.ShouldBeFalse();
+            decision.PowerShot.Interruptible.ShouldBeFalse();
             decision.CurrentTarget.ShouldBeNull();
         }
 
@@ -180,7 +184,7 @@ public static class SoccerDecisionMakerTests
             var decision = new SoccerDecisionMaker(RobotType.Nao());
             var offset = SoccerDecisionMaker.KickBallOffset;
 
-            decision.SelectSkill(Scene(body, (-2, 0, 60), new Vector3(offset.X, offset.Y, -0.36f)), body).ShouldBeSameAs(decision.Walk);
+            decision.SelectSkill(Scene(body, (ShootX, 0, 60), new Vector3(offset.X, offset.Y, -0.36f)), body).ShouldBeSameAs(decision.Walk);
 
             decision.State.ShouldBe(SoccerState.Approaching);
         }
@@ -194,7 +198,7 @@ public static class SoccerDecisionMakerTests
             var body = UprightBodyWithHead();
             var decision = new SoccerDecisionMaker(RobotType.Nao());
 
-            decision.SelectSkill(Scene(body, (-2, 0, yaw), new Vector3((float)x, (float)y, -0.36f)), body).ShouldBeSameAs(decision.Kick);
+            decision.SelectSkill(Scene(body, (ShootX, 0, yaw), new Vector3((float)x, (float)y, -0.36f)), body).ShouldBeSameAs(decision.PowerShot);
         }
 
         [Fact]
@@ -216,7 +220,7 @@ public static class SoccerDecisionMakerTests
             var body = UprightBodyWithHead();
             var decision = new SoccerDecisionMaker(RobotType.Nao());
 
-            decision.SelectSkill(Scene(body, (-2, 0, 0), new Vector3((float)x, (float)y, -0.36f)), body).ShouldBeSameAs(decision.Walk);
+            decision.SelectSkill(Scene(body, (ShootX, 0, 0), new Vector3((float)x, (float)y, -0.36f)), body).ShouldBeSameAs(decision.Walk);
 
             decision.State.ShouldBe(SoccerState.Approaching);
         }
@@ -289,9 +293,10 @@ public static class SoccerDecisionMakerTests
             var decision = new SoccerDecisionMaker(RobotType.Nao());
             var offset = SoccerDecisionMaker.KickBallOffset;
 
-            decision.SelectSkill(Scene(body, (-2, 0, 0), new Vector3(offset.X, offset.Y, -0.36f)), body).ShouldBeSameAs(decision.Kick);
+            decision.SelectSkill(Scene(body, (ShootX, 0, 0), new Vector3(offset.X, offset.Y, -0.36f)), body).ShouldBeSameAs(decision.PowerShot);
 
             decision.KickDirectionDeg.ShouldNotBeNull().ShouldBe(0.0, 1.0);
+            decision.CurrentKickKind.ShouldBe(KickKind.PowerShot);
         }
     }
 }

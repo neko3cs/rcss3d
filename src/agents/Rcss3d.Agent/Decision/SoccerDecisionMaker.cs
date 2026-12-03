@@ -25,6 +25,9 @@ public interface IKickIntent
 {
     /// <summary>今サイクルにキックする方向（deg、自チーム基準のフィールド座標の向き）。キックしないなら <c>null</c>。</summary>
     double? KickDirectionDeg { get; }
+
+    /// <summary>今サイクルのキックの種類（FatProxy のキックの強さに使う）。不明なら <c>null</c>（最大の強さで蹴る）。</summary>
+    KickKind? CurrentKickKind => null;
 }
 
 /// <summary><see cref="SoccerDecisionMaker"/> の状態。</summary>
@@ -50,11 +53,15 @@ public enum SoccerState
 
     /// <summary>GK がシュートを正面ブロック・ダイビングで止めている（<see cref="GoalkeeperBehavior"/>）。</summary>
     Diving,
+
+    /// <summary>ボールを前に置いて歩き、空いたスペースへ運んでいる（<see cref="BallActionKind.Dribble"/>）。</summary>
+    Dribbling,
 }
 
 /// <summary>
 /// サッカーの行動選択（F-12・F-13）。待機 → 起き上がり → ボール探索 → ロール割り当て（<see cref="RoleAssignment"/>）の順に判定し、
-/// チェイサーなら回り込み・位置合わせ（F-16）→ キック（シュートまたは前方の空いた味方へのパス）、
+/// チェイサーなら <see cref="BallActionSelector"/> でシュート・パス・ドリブル・クリアとキックの種類（強シュート・パス・左右の横蹴り・基本）を選び、
+/// 回り込み・位置合わせ（F-16）→ キックまたはドリブル、
 /// それ以外の役割ならフォーメーション位置へ移動してボールを向く（仕様 §3 の状態機械）。
 /// 味方がいない・自分の背番号が不明なら自分がチェイサーとなり 1 対 1 と同じに動く。
 /// プレイモード（<see cref="PlayModeRules"/>）に応じて反則を避ける（仕様 §1.11）: 相手のキックオフ・セットプレーでは GK を含む全員がボールから
@@ -64,8 +71,23 @@ public enum SoccerState
 /// （<see cref="IsKickOffGuardActive"/>）。
 /// キックと起き上がりは中断不可で、<see cref="SkillExecutor"/> が完了まで継続する。首振りは <c>AgentRuntime</c> の <see cref="HeadSkill"/> 上書きに任せる。
 /// </summary>
-public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickIntent
+public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickIntent, IBallActionDebugInfo
 {
+    /// <summary>ドリブルで押し続けるボールの胴体基準 x の上限（m）。キック領域より前まで許す。</summary>
+    public const double DribbleMaxX = 0.45;
+
+    /// <summary>ドリブルで押し続けるボールの胴体基準 y の、<see cref="KickBallOffset"/> の y からのずれの上限（m）。</summary>
+    public const double DribbleMaxLateralError = 0.12;
+
+    /// <summary>ドリブル中の前進の速度比。</summary>
+    public const double DribbleForward = 0.7;
+
+    /// <summary>ドリブル中にボールを右足の前へ保つ横移動のゲイン（速度比/m）。</summary>
+    public const double DribbleSidewaysGain = 4.0;
+
+    /// <summary>ドリブル中に運ぶ向きへ合わせる旋回のゲイン（速度比/deg）。</summary>
+    public const double DribbleTurnGain = 1.0 / 45.0;
+
     /// <summary>キックできるボールの胴体基準 x の下限（m）。</summary>
     public const double KickMinX = 0.10;
 
@@ -137,6 +159,7 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
     /// <param name="planner">経路計画器。<c>null</c> なら既定の回避半径で作成する。</param>
     /// <param name="kickDirectionBiasDeg">
     /// 胴体の向きを狙う方向から左へずらす角度（deg）。キックで球が右へ逸れる場合の補正用（FCP は 22〜29°）。既定 0。
+    /// 左足のキック（<see cref="KickKind.SideRight"/>）では符号を反転し、ドリブルには加えない。
     /// </param>
     /// <param name="unum">
     /// 自分の背番号（1〜11）。サーバーの <c>GS unum</c> を受信するまでのロール割り当てに使う。<c>null</c> で両方とも不明なら
@@ -156,7 +179,12 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
         GetUpFront = new KeyframeSkill("GetUpFront", GetUpMotions.GetUpFront(type.TypeId, getUp), getUpGain);
         GetUpBack = new KeyframeSkill("GetUpBack", GetUpMotions.GetUpBack(type.TypeId, getUp), getUpGain);
         GetUpSide = new KeyframeSkill("GetUpSide", GetUpMotions.Flip(getUp), getUpGain);
-        Kick = new KeyframeSkill("Kick", KickMotions.BasicKick(type.TypeId, tuning.Kick), tuning.Kick?.Gain ?? KeyframeSkill.DefaultGain);
+        var kickGain = tuning.Kick?.Gain ?? KeyframeSkill.DefaultGain;
+        Kick = new KeyframeSkill("Kick", KickMotions.BasicKick(type.TypeId, tuning.Kick), kickGain);
+        PowerShot = new KeyframeSkill("PowerShot", KickMotions.PowerShot(type.TypeId, tuning.Kick), kickGain);
+        PassKick = new KeyframeSkill("PassKick", KickMotions.Pass(type.TypeId, tuning.Kick), kickGain);
+        SideKickLeft = new KeyframeSkill("SideKickLeft", KickMotions.SideKickLeft(type.TypeId, tuning.Kick), kickGain);
+        SideKickRight = new KeyframeSkill("SideKickRight", KickMotions.SideKickRight(type.TypeId, tuning.Kick), kickGain);
         Walk = tuning.WalkOverride ?? new WalkSkill(tuning.Walk ?? WalkParameters.ForRobotType(type.TypeId));
         DiveLeft = new KeyframeSkill("DiveLeft", GoalkeeperMotions.DiveLeft());
         DiveRight = new KeyframeSkill("DiveRight", GoalkeeperMotions.DiveRight());
@@ -178,8 +206,37 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
     /// <summary>探索・移動に使う歩行（既定は IK 歩行、<c>--walk-onnx</c> なら ONNX 方策）。指令は毎サイクル更新する。</summary>
     public IWalkSkill Walk { get; }
 
-    /// <summary>右足の前方キック（中断不可）。</summary>
+    /// <summary>右足の前方キック（<see cref="KickKind.Basic"/>、中断不可）。セットプレーの再開とクリアに使う。</summary>
     public ISkill Kick { get; }
+
+    /// <summary>右足の強いシュート（<see cref="KickKind.PowerShot"/>、中断不可）。</summary>
+    public ISkill PowerShot { get; }
+
+    /// <summary>右足のパス（<see cref="KickKind.Pass"/>、中断不可）。</summary>
+    public ISkill PassKick { get; }
+
+    /// <summary>右足でボールを左斜め前へ出す横蹴り（<see cref="KickKind.SideLeft"/>、中断不可）。</summary>
+    public ISkill SideKickLeft { get; }
+
+    /// <summary>左足でボールを右斜め前へ出す横蹴り（<see cref="KickKind.SideRight"/>、中断不可）。</summary>
+    public ISkill SideKickRight { get; }
+
+    /// <summary><paramref name="kind"/> のキックスキルを返す。</summary>
+    /// <param name="kind">キックの種類。</param>
+    public ISkill KickSkillFor(KickKind kind) => kind switch
+    {
+        KickKind.PowerShot => PowerShot,
+        KickKind.Pass => PassKick,
+        KickKind.SideLeft => SideKickLeft,
+        KickKind.SideRight => SideKickRight,
+        _ => Kick,
+    };
+
+    /// <summary><paramref name="skill"/> がいずれかのキックスキルか。</summary>
+    /// <param name="skill">判定するスキル。</param>
+    public bool IsKickSkill(ISkill skill) =>
+        ReferenceEquals(skill, Kick) || ReferenceEquals(skill, PowerShot) || ReferenceEquals(skill, PassKick)
+        || ReferenceEquals(skill, SideKickLeft) || ReferenceEquals(skill, SideKickRight);
 
     /// <summary>うつ伏せからの起き上がり。</summary>
     public ISkill GetUpFront { get; }
@@ -213,6 +270,15 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
 
     /// <summary>今サイクルにキックする方向（deg、フィールド座標の向き）。キックを選んでいなければ <c>null</c>。</summary>
     public double? KickDirectionDeg { get; private set; }
+
+    /// <summary>今サイクルに選んだキックの種類。キックを選んでいなければ <c>null</c>。</summary>
+    public KickKind? CurrentKickKind { get; private set; }
+
+    /// <summary>チェイサーとして直近に選んだ攻撃意図（シュート・パス・ドリブル・クリア）。チェイサーでなければ <c>null</c>。</summary>
+    public BallActionPlan? CurrentBallAction { get; private set; }
+
+    /// <summary>前サイクルにチェイサーとして選んだキックの種類（横蹴りのヒステリシス用）。</summary>
+    private KickKind? _previousPlanKick;
 
     /// <summary>直近のロール割り当て結果。割り当てていなければ <c>null</c>。</summary>
     public RoleAssignmentResult? LastAssignment { get; private set; }
@@ -252,7 +318,7 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
         CurrentPlayMode = mode;
         UpdateKickOffGuard(world, mode);
         var skill = SelectSkillCore(world, body, mode);
-        if (ReferenceEquals(skill, Kick) && mode.Phase == PlayPhase.OwnKickOff && _kickOffKickTime is null)
+        if (IsKickSkill(skill) && mode.Phase == PlayPhase.OwnKickOff && _kickOffKickTime is null)
         {
             _kickOffKickTime = world.ServerTime;
         }
@@ -497,8 +563,11 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
     }
 
     /// <summary>
-    /// チェイサーの行動: ボール（転がっていれば迎撃点）の後方へ回り込み、キック先（シュートまたはパス）へ向けて位置と向きが揃えばキックする。
+    /// チェイサーの行動: <see cref="BallActionSelector"/> で攻撃意図（シュート・パス・ドリブル・クリア）とキックの種類を選び、
+    /// ボール（転がっていれば迎撃点）の後方へ回り込み、位置と向きが揃えばキックする（ドリブルならボールを押して歩く）。
+    /// 横蹴りでは狙う方向から <see cref="KickKindExtensions.DirectionOffsetDeg"/> だけずらした向きで、蹴り足の前にボールを置く。
     /// <paramref name="clearing"/> なら GK のクリアとして、キック先を <see cref="GoalkeeperBehavior.SelectClearTarget(WorldModel, Vector2, double)"/> の安全な前方にする。
+    /// 自チームの再開ではキッカーは必ず蹴る（ドリブル・横蹴りをしない）。
     /// </summary>
     /// <remarks>
     /// 経路は相手選手を広めに避け正面で減速する（チャージング回避）。自チームのキックオフでは相手陣へ入らないよう x ≤ <see cref="KickOffKickerMaxX"/> に留める。
@@ -506,16 +575,37 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
     private ISkill Chase(WorldModel world, Vector2 ballEstimate, int? selfUnum, PlayModeInfo mode, bool clearing = false)
     {
         var ball = world.IsBallFromTeam ? ballEstimate : InterceptPoint(world.SelfPose.Position2D, world.Ball, ballEstimate);
-        var (kickTarget, passing) = clearing
-            ? (GoalkeeperBehavior.SelectClearTarget(world, ball, _tactics.LaneBlockRadius), false)
-            : SelectKickTarget(world, ball, selfUnum, _tactics);
-        var kickYaw = Pose3D.NormalizeDeg(PathPlanner.DirectionDeg(ball, kickTarget) + _kickDirectionBiasDeg);
-        if (CanKick(world, kickYaw))
+        var action = clearing
+            ? new BallActionPlan(BallActionKind.Clear, ball, GoalkeeperBehavior.SelectClearTarget(world, ball, _tactics.LaneBlockRadius), KickKind.Basic)
+            : BallActionSelector.Select(
+                world, ball, selfUnum, _tactics,
+                allowDribble: !mode.IsOwnRestart,
+                allowSideKick: !mode.IsOwnRestart,
+                previousKick: _previousPlanKick);
+        _previousPlanKick = action.Kick;
+        var kind = action.Kick ?? KickKind.Basic; // ドリブルは右足の前にボールを置いて押す
+        // キック方向のバイアスは右足のキックの逸れの補正なので、左足（右足の鏡像）では符号を反転し、ドリブルには加えない。
+        var bias = action.Kick is null ? 0.0 : (kind.IsLeftFoot() ? -_kickDirectionBiasDeg : _kickDirectionBiasDeg);
+        var kickYaw = Pose3D.NormalizeDeg(PathPlanner.DirectionDeg(ball, action.Target) + bias);
+        var faceYaw = Pose3D.NormalizeDeg(kickYaw - kind.DirectionOffsetDeg());
+        var leftFoot = kind.IsLeftFoot();
+        if (action.Kick is { } kick && CanKick(world, faceYaw, leftFoot))
         {
-            var kick = Enter(SoccerState.Kicking, Kick);
-            SetChaserInfo(kickTarget, passing);
+            var skill = Enter(SoccerState.Kicking, KickSkillFor(kick));
+            SetChaserInfo(action);
             KickDirectionDeg = kickYaw;
-            return kick;
+            CurrentKickKind = kick;
+            return skill;
+        }
+        if (action.Kind == BallActionKind.Dribble && CanDribble(world, faceYaw))
+        {
+            Walk.TargetCommand = DribbleCommand(world, faceYaw);
+            var dribble = Enter(SoccerState.Dribbling, Walk);
+            CurrentTarget = action.Target;
+            CurrentWaypoint = action.Target;
+            _behindBall = true;
+            SetChaserInfo(action);
+            return dribble;
         }
 
         var obstacles = world.OtherPlayers.Select(p => p.Position2D).ToList();
@@ -524,14 +614,56 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
             Opponents = OpponentPositions(world),
             MaxX = mode.Phase == PlayPhase.OwnKickOff ? KickOffKickerMaxX : null,
         };
-        var plan = _planner.PlanKickApproach(world.SelfPose, ball, kickTarget, kickYaw, KickBallOffset, obstacles, _behindBall, constraints);
+        // 横蹴りでは「後方」の判定と回り込み先を胴体の向きの前方に置いた仮想の目標で決める。
+        var approachGoal = kind.IsSideKick() ? ball + Direction(faceYaw) : action.Target;
+        var offset = leftFoot ? LeftFootBallOffset : KickBallOffset;
+        var plan = _planner.PlanKickApproach(world.SelfPose, ball, approachGoal, faceYaw, offset, obstacles, _behindBall, constraints);
         _behindBall = plan.IsBehindBall;
         Walk.TargetCommand = plan.Path.Command;
         var walk = Enter(SoccerState.Approaching, Walk);
         CurrentTarget = plan.Path.Target;
         CurrentWaypoint = plan.Path.Waypoint;
-        SetChaserInfo(kickTarget, passing);
+        SetChaserInfo(action);
         return walk;
+    }
+
+    /// <summary>左足で蹴るとき（<see cref="KickKind.SideRight"/>）に位置合わせで目指すボールの胴体基準位置（m、<see cref="KickBallOffset"/> の左右鏡像）。</summary>
+    public static Vector2 LeftFootBallOffset => KickBallOffset with { Y = -KickBallOffset.Y };
+
+    /// <summary>
+    /// ドリブルを続けられるか: ボールが新しく観測され、胴体基準で x ∈ [<see cref="KickMinX"/>, <see cref="DribbleMaxX"/>]、
+    /// y が <see cref="KickBallOffset"/> の y から ±<see cref="DribbleMaxLateralError"/> 以内にあり、胴体の向きが
+    /// <paramref name="dribbleYawDeg"/> から ±<see cref="KickHeadingToleranceDeg"/> 以内。
+    /// </summary>
+    internal static bool CanDribble(WorldModel world, double dribbleYawDeg)
+    {
+        var ball = world.Ball.TorsoPosition;
+        return world.IsBallFresh
+            && world.SelfPose.HasEstimate
+            && ball.X >= KickMinX && ball.X <= DribbleMaxX
+            && Math.Abs(ball.Y - KickBallOffset.Y) <= DribbleMaxLateralError
+            && Math.Abs(Pose3D.NormalizeDeg(world.SelfPose.YawDeg - dribbleYawDeg)) <= KickHeadingToleranceDeg;
+    }
+
+    /// <summary>
+    /// ドリブルの歩行指令: <see cref="DribbleForward"/> で前進し、ボールを右足の前（<see cref="KickBallOffset"/> の y）へ保つよう横へ寄り、
+    /// 運ぶ向き <paramref name="dribbleYawDeg"/> へ旋回する。
+    /// </summary>
+    internal static WalkCommand DribbleCommand(WorldModel world, double dribbleYawDeg)
+    {
+        var lateral = world.Ball.TorsoPosition.Y - KickBallOffset.Y;
+        var yawError = Pose3D.NormalizeDeg(dribbleYawDeg - world.SelfPose.YawDeg);
+        return new WalkCommand(
+            DribbleForward,
+            Math.Clamp(lateral * DribbleSidewaysGain, -0.5, 0.5),
+            Math.Clamp(yawError * DribbleTurnGain, -0.5, 0.5));
+    }
+
+    /// <summary>向き <paramref name="yawDeg"/>（deg）の単位ベクトル。</summary>
+    private static Vector2 Direction(double yawDeg)
+    {
+        var (sin, cos) = Math.SinCos(double.DegreesToRadians(yawDeg));
+        return new Vector2((float)cos, (float)sin);
     }
 
     /// <summary>
@@ -586,7 +718,8 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
     }
 
     /// <summary>
-    /// キック先を選ぶ。ボールから相手ゴールへの進路がボール近くの相手選手に塞がれていなければ相手ゴール。塞がれていれば、
+    /// 従来（シュート・パスの 2 択）のキック先の判定。チェイサーの行動選択は <see cref="BallActionSelector.Select"/> に移行済みで、
+    /// この判定は互換のために残している。ボールから相手ゴールへの進路がボール近くの相手選手に塞がれていなければ相手ゴール。塞がれていれば、
     /// 直立中でボールより <see cref="PassMinAdvance"/> 以上前にいて、距離が [<see cref="PassMinDistance"/>, <see cref="PassMaxDistance"/>]、
     /// パスの進路が空いている味方のうち最も前にいる選手へパスする。該当者がいなければ相手ゴール。
     /// </summary>
@@ -652,22 +785,27 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
     /// 胴体の向きが <paramref name="kickYawDeg"/> から ±<see cref="KickHeadingToleranceDeg"/> 以内ならキックできる。
     /// 向きの判定に自己位置を使うため、自己位置が未推定ならキックしない。
     /// </summary>
-    internal static bool CanKick(WorldModel world, double kickYawDeg)
+    /// <param name="world">世界状態。</param>
+    /// <param name="kickYawDeg">キック時の胴体の向き（deg）。</param>
+    /// <param name="leftFoot">左足で蹴るか。<c>true</c> なら y の領域を左右反転（[−<see cref="KickMaxY"/>, −<see cref="KickMinY"/>]）する。</param>
+    internal static bool CanKick(WorldModel world, double kickYawDeg, bool leftFoot = false)
     {
         var ball = world.Ball.TorsoPosition;
+        var y = leftFoot ? -ball.Y : ball.Y;
         return world.IsBallFresh
             && world.SelfPose.HasEstimate
             && ball.X >= KickMinX && ball.X <= KickMaxX
-            && ball.Y >= KickMinY && ball.Y <= KickMaxY
+            && y >= KickMinY && y <= KickMaxY
             && Math.Abs(Pose3D.NormalizeDeg(world.SelfPose.YawDeg - kickYawDeg)) <= KickHeadingToleranceDeg;
     }
 
-    /// <summary>チェイサーとしての役割とキック先を記録する。</summary>
-    private void SetChaserInfo(Vector2 kickTarget, bool passing)
+    /// <summary>チェイサーとしての役割・キック先・攻撃意図を記録する。</summary>
+    private void SetChaserInfo(BallActionPlan action)
     {
         CurrentRole = TeamRole.Chaser;
-        KickTarget = kickTarget;
-        IsPassing = passing;
+        KickTarget = action.Target;
+        IsPassing = action.Kind == BallActionKind.Pass;
+        CurrentBallAction = action;
     }
 
     /// <summary>状態を記録し、目標・役割・キック情報をクリアしてスキルを返す（移動系の状態では呼び出し側が設定し直す）。</summary>
@@ -681,9 +819,15 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
         KickTarget = null;
         IsPassing = false;
         KickDirectionDeg = null;
-        if (state != SoccerState.Approaching)
+        CurrentKickKind = null;
+        CurrentBallAction = null;
+        if (state is not (SoccerState.Approaching or SoccerState.Dribbling))
         {
             _behindBall = false;
+        }
+        if (state is not (SoccerState.Approaching or SoccerState.Kicking or SoccerState.Dribbling))
+        {
+            _previousPlanKick = null; // チェイサーでない間を挟んだら横蹴りのヒステリシスを引き継がない
         }
         return skill;
     }

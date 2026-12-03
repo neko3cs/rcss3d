@@ -153,6 +153,44 @@ public static class AgentRuntimeTests
         }
     }
 
+    public class 攻撃意図をRoboVizへ描画する
+    {
+        [Fact]
+        public void 意思決定器が攻撃意図を公開していれば自己位置の描画に線とラベルを加える()
+        {
+            const string beforeKickOff = "(time (now 0.02))(GS (unum 2) (team left) (t 0) (pm BeforeKickOff))(ACC (n torso) (a 0 0 9.81))";
+            var plan = new BallActionPlan(BallActionKind.Pass, new Vector2(-1f, 0f), new Vector2(2f, 1f), KickKind.Pass, 9);
+            var without = new RecordingDrawer();
+            new AgentRuntime(new AgentOptions { Unum = 2 }, new StubBallActionDecisionMaker(null), TextWriter.Null, without).StepOnce(beforeKickOff);
+            var with = new RecordingDrawer();
+            new AgentRuntime(new AgentOptions { Unum = 2 }, new StubBallActionDecisionMaker(plan), TextWriter.Null, with).StepOnce(beforeKickOff);
+
+            with.Calls.Count(c => c.StartsWith("line ", StringComparison.Ordinal)).ShouldBe(without.Calls.Count(c => c.StartsWith("line ", StringComparison.Ordinal)) + 1);
+            with.Calls.ShouldContain("circle l_2_status <2, 1>");
+            with.Calls.Count(c => c.StartsWith("annotation ", StringComparison.Ordinal)).ShouldBe(without.Calls.Count(c => c.StartsWith("annotation ", StringComparison.Ordinal)) + 1);
+            with.Calls[^1].ShouldBe("swap l_2_status");
+        }
+
+        [Fact]
+        public void 描画器を渡さなくても攻撃意図の描画で例外を投げない()
+        {
+            var plan = new BallActionPlan(BallActionKind.Dribble, Vector2.Zero, new Vector2(15f, 0f), null);
+            var runtime = new AgentRuntime(new AgentOptions { Unum = 2 }, new StubBallActionDecisionMaker(plan), TextWriter.Null);
+
+            Should.NotThrow(() => runtime.StepOnce("(time (now 0.02))(GS (unum 2) (team left) (t 0) (pm BeforeKickOff))"));
+        }
+
+        /// <summary>手振りを返し、固定の攻撃意図を公開するスタブ意思決定器。</summary>
+        private sealed class StubBallActionDecisionMaker(BallActionPlan? plan) : IDecisionMaker, IBallActionDebugInfo
+        {
+            /// <inheritdoc />
+            public BallActionPlan? CurrentBallAction => plan;
+
+            /// <inheritdoc />
+            public ISkill SelectSkill(WorldModel world, BodyModel body) => new WaveSkill();
+        }
+    }
+
     public class チーム通信とFatProxyのエフェクタを送信する
     {
         [Fact]
@@ -208,6 +246,20 @@ public static class AgentRuntimeTests
             decision.Observed.ShouldAllBe(state => state == FallState.Upright);
         }
 
+        [Theory]
+        [InlineData(KickKind.Pass, "(proxy kick 6 15 20)")]
+        [InlineData(KickKind.SideLeft, "(proxy kick 7.5 15 20)")]
+        [InlineData(KickKind.PowerShot, "(proxy kick 10 15 20)")]
+        public void FatProxyモードではキックの種類に応じた強さで蹴る(KickKind kind, string expected)
+        {
+            var options = new AgentOptions { TeamName = "FC-neko3cs", Unum = 2, Soccer = true, FatProxy = true, Draw = false };
+            var decision = new StubProxyDecisionMaker(new WaveSkill()) { KickDirectionDeg = 15.0, KickKind = kind };
+            var runtime = new AgentRuntime(options, decision, TextWriter.Null);
+
+            runtime.StepOnce("(time (now 1.00))(GS (unum 2) (team left) (t 0) (pm BeforeKickOff))");
+            runtime.StepOnce("(time (now 1.02))(GS (t 0) (pm PlayOn))").ShouldContain(expected, Case.Sensitive);
+        }
+
         /// <summary>意思決定器へ渡された転倒状態を記録するスタブ。</summary>
         private sealed class FallStateRecordingDecisionMaker : IDecisionMaker
         {
@@ -227,6 +279,12 @@ public static class AgentRuntimeTests
         {
             /// <inheritdoc />
             public double? KickDirectionDeg { get; set; }
+
+            /// <summary>公開するキックの種類（<c>null</c> なら <see cref="IKickIntent"/> の既定実装を使う）。</summary>
+            public KickKind? KickKind { get; set; }
+
+            /// <inheritdoc />
+            KickKind? IKickIntent.CurrentKickKind => KickKind;
 
             /// <inheritdoc />
             public ISkill SelectSkill(WorldModel world, BodyModel body) => skill;
