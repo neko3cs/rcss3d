@@ -2,6 +2,11 @@
 
     uv run --project src/tools --group rl python src/tools/rl/train_ppo.py --total-timesteps 200000 --export-onnx
 
+カリキュラム例（フェーズ 1: 前進のみ → フェーズ 2: 全方位で継続学習）:
+
+    ... train_ppo.py --command-mode forward --total-timesteps 1000000 --checkpoint-freq 100000
+    ... train_ppo.py --command-mode omni --resume runs/rl/ppo/model.zip --total-timesteps 1000000 --export-onnx
+
 事前に `make server-fast` で高速モードのサーバーを起動しておく（エージェントポート 3100・モニターポート 3200 に接続する）。
 書き出した ONNX は `Rcss3d.Agent --walk-onnx <path>`（`--walk` または `--soccer` と併用）で使う。
 """
@@ -17,9 +22,10 @@ if __package__ in (None, ""):  # スクリプト直接実行時は src/tools を
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import gymnasium as gym
+from stable_baselines3.common.callbacks import BaseCallback
 
 from rl.agent_client import AgentClient
-from rl.env import EnvConfig, MonitorGateway, Rcss3dWalkEnv
+from rl.env import COMMAND_MODES, EnvConfig, MonitorGateway, Rcss3dWalkEnv
 from rl.export_onnx import export_policy
 from rl.symmetry import SymmetricPPO
 
@@ -27,9 +33,21 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_SAVE_DIR = REPO_ROOT / "runs" / "rl" / "ppo"
 
 
+def add_env_args(p: argparse.ArgumentParser) -> None:
+    """環境（サーバー接続・エピソード・指令）の引数。`eval_policy` と共有する。"""
+    p.add_argument("--episode-steps", type=int, default=500, help="1 エピソードの最大サイクル数（50 Hz）")
+    p.add_argument("--command-mode", choices=COMMAND_MODES, default="omni", help="速度指令の生成方法（forward: 前進のみ / omni: 全方位）")
+    p.add_argument("--host", default="localhost")
+    p.add_argument("--agent-port", type=int, default=3100)
+    p.add_argument("--monitor-port", type=int, default=3200)
+    p.add_argument("--team", default="RL")
+    p.add_argument("--unum", type=int, default=2)
+    p.add_argument("--type", type=int, default=None, dest="robot_type", choices=range(5), help="NAO 異種タイプ 0-4")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--total-timesteps", type=int, default=100_000)
+    p.add_argument("--total-timesteps", type=int, default=100_000, help="今回の学習で追加するステップ数")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--save-dir", type=Path, default=DEFAULT_SAVE_DIR, help="既定: runs/rl/ppo")
     p.add_argument("--symmetry-weight", type=float, default=1.0, help="鏡像一致損失の重み（0 で通常の PPO）")
@@ -37,39 +55,70 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--export-onnx", nargs="?", const="", default=None, metavar="PATH", help="学習後に ONNX を書き出す（既定パス: <save-dir>/walk_policy.onnx）")
     p.add_argument("--n-steps", type=int, default=2048)
     p.add_argument("--batch-size", type=int, default=64)
-    p.add_argument("--learning-rate", type=float, default=3e-4)
-    p.add_argument("--episode-steps", type=int, default=500, help="1 エピソードの最大サイクル数（50 Hz）")
-    p.add_argument("--host", default="localhost")
-    p.add_argument("--agent-port", type=int, default=3100)
-    p.add_argument("--monitor-port", type=int, default=3200)
-    p.add_argument("--team", default="RL")
-    p.add_argument("--unum", type=int, default=2)
-    p.add_argument("--type", type=int, default=None, dest="robot_type", choices=range(5), help="NAO 異種タイプ 0-4")
+    p.add_argument("--learning-rate", "--lr", type=float, default=3e-4, dest="learning_rate")
+    p.add_argument("--ent-coef", type=float, default=0.0, help="エントロピー係数（--resume 時も上書きする）")
+    p.add_argument("--log-std-init", type=float, default=-1.0, help="行動分布の初期 log 標準偏差（新規学習時のみ。-1.0 で std≈0.37）")
+    p.add_argument("--resume", type=Path, default=None, metavar="ZIP", help="学習済み SymmetricPPO（model.zip）から継続学習する")
+    p.add_argument("--checkpoint-freq", type=int, default=0, metavar="STEPS", help="STEPS ごとに <save-dir>/checkpoints/model_<steps>.zip を保存（0 で無効）")
+    add_env_args(p)
     return p
 
 
+class StepCheckpoint(BaseCallback):
+    """`freq` ステップごとに `<save_dir>/model_<num_timesteps>.zip` を保存する。"""
+
+    def __init__(self, freq: int, save_dir: Path) -> None:
+        super().__init__()
+        self.freq, self.save_dir = freq, save_dir
+        self.saved: list[Path] = []
+        self._next = 0
+
+    def _on_training_start(self) -> None:
+        self._next = (self.model.num_timesteps // self.freq + 1) * self.freq  # 継続学習でも通算ステップの区切りで保存
+
+    def _on_step(self) -> bool:
+        if self.model.num_timesteps >= self._next:
+            self.save_dir.mkdir(parents=True, exist_ok=True)
+            path = self.save_dir / f"model_{self.model.num_timesteps}.zip"
+            self.model.save(path)
+            self.saved.append(path)
+            self._next += self.freq
+        return True
+
+
 def make_env(args: argparse.Namespace) -> Rcss3dWalkEnv:
-    config = EnvConfig(team=args.team, unum=args.unum, episode_steps=args.episode_steps)
+    config = EnvConfig(team=args.team, unum=args.unum, episode_steps=args.episode_steps, command_mode=args.command_mode)
     agent = AgentClient(args.host, args.agent_port, args.team, args.unum, args.robot_type)
     monitor = MonitorGateway(args.host, args.monitor_port, args.unum, config.side)
     return Rcss3dWalkEnv(agent, monitor, config)
 
 
 def train(args: argparse.Namespace, env: gym.Env) -> dict[str, Path]:
-    """`env` で学習し、モデル（と任意で ONNX）を `save_dir` へ保存して出力パスを返す。"""
-    model = SymmetricPPO(
-        "MlpPolicy",
-        env,
-        symmetry_weight=args.symmetry_weight,
-        symmetry_epochs=args.symmetry_epochs,
-        n_steps=args.n_steps,
-        batch_size=args.batch_size,
-        learning_rate=args.learning_rate,
-        seed=args.seed,
-        device="cpu",
-        verbose=1,
-    )
-    model.learn(total_timesteps=args.total_timesteps)
+    """`env` で学習し、モデル（と任意で ONNX）を `save_dir` へ保存して出力パスを返す。
+
+    `--resume` 時は保存済みモデルのハイパーパラメータ（n_steps・batch_size・学習率など）を引き継ぎ、
+    `ent_coef` と対称性の設定だけを CLI の値で上書きして、通算ステップ数を継続したまま学習する。
+    """
+    if args.resume is not None:
+        model = SymmetricPPO.load(args.resume, env=env, device="cpu", custom_objects={"ent_coef": args.ent_coef})
+        model.symmetry_weight, model.symmetry_epochs = args.symmetry_weight, args.symmetry_epochs
+    else:
+        model = SymmetricPPO(
+            "MlpPolicy",
+            env,
+            symmetry_weight=args.symmetry_weight,
+            symmetry_epochs=args.symmetry_epochs,
+            n_steps=args.n_steps,
+            batch_size=args.batch_size,
+            learning_rate=args.learning_rate,
+            ent_coef=args.ent_coef,
+            policy_kwargs={"log_std_init": args.log_std_init},
+            seed=args.seed,
+            device="cpu",
+            verbose=1,
+        )
+    callback = StepCheckpoint(args.checkpoint_freq, args.save_dir / "checkpoints") if args.checkpoint_freq > 0 else None
+    model.learn(total_timesteps=args.total_timesteps, callback=callback, reset_num_timesteps=args.resume is None)
     args.save_dir.mkdir(parents=True, exist_ok=True)
     outputs = {"model": args.save_dir / "model.zip"}
     model.save(outputs["model"])
