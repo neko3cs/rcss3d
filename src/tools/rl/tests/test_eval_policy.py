@@ -110,3 +110,11 @@ def build_parser_base_mode_default():
     from rl.eval_policy import build_parser
 
     return build_parser().parse_args(["--policy", "p.onnx"]).base_mode
+
+
+def test_walk_params_with_neutral_base_mode_warns_but_still_evaluates(tmp_path, capsys):
+    argv = ["--policy", "dummy.zip", "--episodes", "1", "--walk-params", str(tmp_path / "walk.json")]
+    assert main(argv, env_factory=lambda _: make_env(episode_steps=3), policy_loader=lambda _: zero_policy) == 0
+    assert "--walk-params" in capsys.readouterr().err
+    assert main([*argv, "--base-mode", "ik_walk"], env_factory=lambda _: make_env(episode_steps=3), policy_loader=lambda _: zero_policy) == 0
+    assert "--walk-params" not in capsys.readouterr().err
