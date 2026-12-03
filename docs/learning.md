@@ -116,6 +116,11 @@ make rl-train RL_ARGS="--command-mode omni --resume runs/rl/ppo/model.zip --tota
 | `--log-std-init <float>` | 行動分布の初期 log 標準偏差（既定 `-1.0` = std 約 0.37。新規学習時のみ有効）。22 関節の連続制御で std = 1.0 のままだと探索ノイズだけで転倒するため下げている |
 | `--ent-coef <float>` | エントロピー係数（既定 `0.0`） |
 | `--lr` / `--learning-rate`, `--n-steps`, `--batch-size` | PPO のハイパーパラメータ |
+| `--num-envs <N>` | 並列環境数（既定 `1`）。2 以上で `SubprocVecEnv` を使い、環境 i はポート `agent-port + i` / `monitor-port + i` へ接続する |
+| `--spawn-servers` / `--docker-image <image>` | `N` 台の高速 `rcssserver3d` コンテナ（`rcss3d-rl-<i>`）を自動起動・疎通待機し、終了時（例外・Ctrl+C 含む）に `docker rm -f` する |
+
+並列学習の例（`make server-fast` は不要）: `make rl-train RL_ARGS="--num-envs 4 --spawn-servers --total-timesteps 1000000 --export-onnx"`。
+1 回の PPO 更新は `n_steps × num_envs` ステップ分のロールアウトになるため、`num_envs` を増やすときは `--n-steps` を `2048 / num_envs` 程度に下げると更新頻度を従来に揃えられる（`batch_size` はロールアウト長の約数にする）。
 
 - `rl-eval`（`src/tools/rl/eval_policy.py`）は `.onnx`（onnxruntime）または `.zip`（`SymmetricPPO`）を `Rcss3dWalkEnv` 上で `--episodes` 回（既定 15 秒エピソード）実行し、直立時間・前進距離（開始時の向き基準）・最大横ブレ・転倒回数・平均報酬を表と JSON（`--json <path>` で保存）で出力する。`--command` 省略時は `--command-mode` で指令を生成する。
 - 報酬（`env.py` の `RewardWeights`）: 生存ボーナス＋直立姿勢（胴体高さ × 鉛直度）＋**直立時のみ**の速度追従（ガウス型。移動指令時は v = 0 の値を差し引いて正規化する 0 シフト方式で、静止では 0）＋旋回追従＋移動指令中の片足支持ボーナス − 胴体の傾き − 行動変化量 `||a_t − a_{t−1}||²`。転倒時は終端罰則。直立ゲート（胴体高さ `upright_z` 以上かつ加速度の鉛直成分 `min_upright_acc_z` 以上）で、倒れ込みながら速度報酬を稼ぐ局所解を塞ぐ。
