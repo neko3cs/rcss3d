@@ -1,4 +1,4 @@
-.PHONY: help server server-fast stop roboviz demo-agent agent agent-build agent-test tools-test monitor-smoke cmaes tactics-cmaes tactics-compare benchmark rl-train rl-export rl-fixtures team match-11v11
+.PHONY: help server server-fast stop roboviz demo-agent agent agent-build agent-test tools-test monitor-smoke cmaes tactics-cmaes tactics-compare benchmark rl-train rl-export rl-eval rl-fixtures team match-11v11
 
 AGENT_SLN := src/agents/Rcss3d.Agents.slnx
 AGENT_PROJ := src/agents/Rcss3d.Agent
@@ -84,6 +84,9 @@ rl-train: ## PPO（左右対称性拡張）で歩行方策を学習（要サー�
 
 rl-export: ## 学習済み PPO を ONNX へ書き出し（RL_ARGS で引数指定。例: RL_ARGS="--model runs/rl/ppo/model.zip --out walk.onnx"）
 	uv run --project $(TOOLS_PROJ) --group rl python $(TOOLS_PROJ)/rl/export_onnx.py $(RL_ARGS)
+
+rl-eval: ## 学習済み方策（.onnx / .zip）を実サーバーで評価（要サーバー、RL_ARGS で引数指定。例: RL_ARGS="--policy runs/rl/ppo/walk_policy.onnx --episodes 5 --command 1 0 0"）
+	uv run --project $(TOOLS_PROJ) --group rl python $(TOOLS_PROJ)/rl/eval_policy.py $(RL_ARGS)
 
 rl-fixtures: ## .NET テスト用の極小 ONNX フィクスチャを再生成
 	uv run --project $(TOOLS_PROJ) --group rl python -W ignore $(TOOLS_PROJ)/rl/export_onnx.py --fresh --seed 0 --net-arch 16 --action-scale 60 --out $(ONNX_FIXTURES)/walk_policy_tiny.onnx
