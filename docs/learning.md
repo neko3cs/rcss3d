@@ -51,6 +51,7 @@ RCSS3D（RoboCup 3D Soccer Simulation）エージェントに機械学習・最�
 1. **パターン A（CMA-ES パラメータ最適化 — 最短で効果が出る）**
    - Python (`pycma`) が候補パラメータ（例: `WalkParameters` や `KickMotions` の JSON）を生成し、モニターポート `3200` で初期位置をリセットしながら `.NET` エージェントを実行して評価値を集計する。
    - 最適化したパラメータ JSON をそのまま `Rcss3d.Agent` に読み込ませるだけで試合に投入できる。
+   - **実装済み（Issue #22）**: 学習は `make cmaes`、学習済みプリセットは `presets/cmaes/`。詳細は下記「4.1 CMA-ES 学習済みプリセット」。
 2. **パターン B（PPO + ONNX スキル — 本格的な DRL スキル導入）**
    - Python (`gymnasium` + `stable-baselines3` / PyTorch) で歩行やドリブルの方策を学習し、`.onnx` ファイルへエクスポートする。
    - `Rcss3d.Agent` に `Microsoft.ML.OnnxRuntime` を追加し、`OnnxWalkSkill : ISkill` のように既存 `ISkill` 実装として差し込む（`SkillExecutor`・`SoccerDecisionMaker`・`JointSymmetry` はそのまま再利用可能）。
@@ -58,6 +59,34 @@ RCSS3D（RoboCup 3D Soccer Simulation）エージェントに機械学習・最�
 3. **パターン C（FatProxy 上での戦術学習）**
    - `--fat-proxy` を有効にした複数エージェントを戦術評価ループで回し、フォーメーション係数（CMA-ES）または上位行動選択モデル（MARL → ONNX）を学習する。
    - **実装済み（Issue #24、CMA-ES 側）**: `src/tools/tactics/`（`make tactics-cmaes` / `make tactics-compare`）。詳細は下記「6. FatProxy 戦術・フォーメーション最適化」。
+
+### 4.1 CMA-ES 学習済みプリセット（`presets/cmaes/`、type 0）
+
+実サーバー（`rcssserver3d`、ロボット type 0）上の CMA-ES 本番最適化で改善が確認できた歩行・キックのパラメータを、type 0 既定値への部分上書き JSON として同梱している（`WalkParameters` / `KickParameters.ForRobotType` の既定値は type 0〜4 共通のスケーリング基準なので変更しない）。
+
+```bash
+make agent AGENT_ARGS="--soccer --walk-params presets/cmaes/walk_type0.json --kick-params presets/cmaes/kick_type0.json"
+```
+
+単体タスク評価（15 秒エピソード × 3 回、平均スコア）:
+
+| タスク | 既定値 | 学習済み | 備考 |
+| --- | --- | --- | --- |
+| 歩行（`walk_type0.json`） | `1.548`（前進 `1.46–1.69 m`、転倒 0/3） | **`3.983`**（前進 `4.17–4.21 m`、転倒 0/3） | 移動距離 約 2.6 倍 |
+| キック（`kick_type0.json`） | `0.444`（飛距離 `0.31–0.57 m`、転倒 0/3） | **`0.501`**（飛距離 `0.46–0.53 m`、横ずれ `≤ 0.013 m`、転倒 0/3） | +13%、ばらつき減 |
+| 起き上がり | `-10.820`（安定 1/3） | `-10.989`（安定 1/3） | 改善なしのため**既定値を維持**（プリセットなし） |
+
+3vs3 ベンチマーク（`make benchmark`、2×45 秒 × 4 試合、左右入れ替えあり、歩行＋キックのプリセット適用チーム vs 既定値チーム）:
+
+| 指標 | プリセット適用 | 既定値 |
+| --- | --- | --- |
+| 戦績 / スコア | 0勝4分0敗（`0-0`） | — |
+| 敵陣滞在率 | **`50.4%`** | `30.8%` |
+| 平均ボール X | **`+0.53 m`**（プリセット側の攻撃方向） | — |
+| 転倒 / 試合 | `7.00` | `6.75` |
+| 強制移動 / 試合 | `0.25` | `0.00` |
+
+- プリセットの読み込み・範囲検証は Python（`src/tools/cmaes/tests/test_cmaes_presets.py`）と .NET（`SkillParameterFilesTests`）の両方でテストしている。
 
 ---
 
