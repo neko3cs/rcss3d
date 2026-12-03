@@ -111,6 +111,12 @@ public sealed class WalkSkill : IWalkSkill
     /// <summary>現在のステップ内の位相（0〜1）。起動中は 0。</summary>
     public double StepPhase { get; private set; }
 
+    /// <summary>
+    /// 2 ステップ（1 歩行周期）を [0, 1) に正規化した位相。前半 [0, 0.5) は左支持・右遊脚、後半 [0.5, 1) は右支持・左遊脚。
+    /// 足踏み開始前（起動中）は 0。ONNX 歩行方策の位相クロック（観測 43..45）に使う。
+    /// </summary>
+    public double CurrentCyclePhase { get; private set; }
+
     /// <summary>現在の遊脚。起動中（中腰への移行中）は <c>null</c>。</summary>
     public LegSide? SwingLeg { get; private set; }
 
@@ -135,6 +141,7 @@ public sealed class WalkSkill : IWalkSkill
         CurrentCommand = WalkCommand.Stop;
         GaitScale = 0.0;
         StepPhase = 0.0;
+        CurrentCyclePhase = 0.0;
         SwingLeg = null;
     }
 
@@ -162,6 +169,7 @@ public sealed class WalkSkill : IWalkSkill
             ankleZ = _startAnkleZ + ((_p.StanceAnkleZ - _startAnkleZ) * CosineBlend(elapsed / _p.StartupDuration));
             left = right = default;
             StepPhase = 0.0;
+            CurrentCyclePhase = 0.0;
             SwingLeg = null;
         }
         else
@@ -174,6 +182,7 @@ public sealed class WalkSkill : IWalkSkill
             }
             var phase = index == _stepIndex ? Math.Clamp(stepTime - index, 0.0, 1.0) : StepPhase; // 時刻の巻き戻りでは位相を保持
             StepPhase = phase;
+            CurrentCyclePhase = (((_stepIndex % 2) + phase) / 2.0) % 1.0;
             ankleZ = _p.StanceAnkleZ;
 
             var swingBlend = CosineBlend((phase - SwingMoveStart) / (SwingMoveEnd - SwingMoveStart));

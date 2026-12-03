@@ -9,7 +9,7 @@ namespace Rcss3d.Agent.Tests.Skill;
 /// <summary>
 /// ONNX 歩行スキルのテスト用フィクスチャ。<c>Fixtures/*.onnx</c> は <c>make rl-fixtures</c> が <c>src/tools/rl/export_onnx.py</c> で生成した極小モデル:
 /// <c>walk_policy_tiny</c>（乱数重み、入力に依存）、<c>walk_policy_const</c>（常に全成分 0.5）、<c>walk_policy_nan</c>（常に NaN）、
-/// <c>walk_policy_bad_shape</c>（出力が 3 次元で契約違反）。
+/// <c>walk_policy_bad_shape</c>（出力が 3 次元で契約違反）、<c>walk_policy_residual_zero</c>（常に 0 の残差方策。メタデータ <c>base_mode = ik_walk</c>）。
 /// </summary>
 internal static class OnnxFixtures
 {

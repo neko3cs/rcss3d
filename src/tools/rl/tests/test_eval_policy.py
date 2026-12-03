@@ -84,3 +84,29 @@ def test_load_policy_runs_onnx_and_sb3_models(tmp_path):
         assert action.shape == (spec.ACT_DIM,) and np.isfinite(action).all()
     with pytest.raises(ValueError):
         load_policy(tmp_path / "p.pt")
+
+
+def test_main_detects_the_base_mode_from_onnx_metadata_unless_given(tmp_path):
+    from rl.export_onnx import build_constant_policy
+
+    residual = build_constant_policy(tmp_path / "residual.onnx", 0.0, base_mode="ik_walk")
+    neutral = build_constant_policy(tmp_path / "neutral.onnx", 0.0)
+    seen = []
+
+    def factory(args):
+        seen.append(args.base_mode)
+        agent = FakeAgent()
+        return Rcss3dWalkEnv(agent, FakeMonitor(agent), EnvConfig(settle_steps=0, episode_steps=3, base_mode=args.base_mode))
+
+    for argv in (["--policy", str(residual)], ["--policy", str(neutral)], ["--policy", str(residual), "--base-mode", "neutral"]):
+        out = tmp_path / "r.json"
+        assert main([*argv, "--episodes", "1", "--json", str(out)], env_factory=factory, policy_loader=lambda _: zero_policy) == 0
+        assert json.loads(out.read_text(encoding="utf-8"))["base_mode"] == seen[-1]
+    assert seen == ["ik_walk", "neutral", "neutral"]
+    assert build_parser_base_mode_default() is None
+
+
+def build_parser_base_mode_default():
+    from rl.eval_policy import build_parser
+
+    return build_parser().parse_args(["--policy", "p.onnx"]).base_mode

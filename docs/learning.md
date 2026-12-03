@@ -131,7 +131,7 @@ make rl-train RL_ARGS="--command-mode omni --resume runs/rl/ppo/model.zip --tota
 
 ### 5.2 観測・行動の契約（Python ⇔ .NET）
 
-単一の定義は `src/tools/rl/spec.py`（.NET 側は `OnnxWalkContract` / `OnnxWalkObservation`）。数値の一致は `src/tools/rl/contract.json`（`python src/tools/rl/spec.py` で再生成）を両言語のテストが検証する。ONNX の入力は `obs`（`[N, 43]`）、出力は `action`（`[N, 22]`、[-1, 1]）、すべて float32。
+単一の定義は `src/tools/rl/spec.py`（.NET 側は `OnnxWalkContract` / `OnnxWalkObservation`）。数値の一致は `src/tools/rl/contract.json`（`python src/tools/rl/spec.py` で再生成）を両言語のテストが検証する。ONNX の入力は `obs`（`[N, 45]`）、出力は `action`（`[N, 22]`、[-1, 1]）、すべて float32。
 
 | 観測の範囲 | 内容 |
 | --- | --- |
@@ -139,37 +139,44 @@ make rl-train RL_ARGS="--command-mode omni --resume runs/rl/ppo/model.zip --tota
 | 22..25 / 25..28 | ジャイロ（deg/s × 0.01）/ 加速度（m/s² × 0.1）。サーバー胴体座標系 x = 右, y = 前, z = 上 |
 | 28..34 / 34..40 | 左足 `lf` / 右足 `rf` の `FRP`（作用点 m × 10、力 N × 0.02）。接触なしは 0 |
 | 40..43 | 速度指令 `(forward, sideways, turn)`（`WalkCommand` の [-1, 1] の比） |
+| 43..45 | 歩行位相クロック `(sin 2πφ, cos 2πφ)`。φ ∈ [0, 1) は 2 ステップ（1 歩行周期）の位相で、前半が左支持・右遊脚 |
 
 行動は `目標角 = 中立姿勢 + 倍率 × 行動`（脚は起き上がりの中間姿勢、腕は歩行の構えが中立。±1 は首 20°・その他 30°）を可動範囲でクランプし、P 制御（ゲイン 0.4、速度上限 6 rad/s）で関節速度へ変換する。ボール相対位置は含めず、歩行センサーと速度指令に絞っている。
 
+- **残差学習（`base_mode`）**: ONNX の `metadata_props` に `base_mode`（`neutral` | `ik_walk`、無ければ `neutral`）を埋め込む（`export_onnx.py --base-mode`、`train_ppo.py --base-mode` が自動で設定）。`ik_walk` は `目標角 = 解析的 IK 歩行の目標角 + 倍率 × 行動`（±1 は首 10°・その他 15°）で、Python は `rl/ik_walk_base.py`（.NET `WalkSkill` の移植。`--walk-params presets/cmaes/walk_type0.json` で CMA-ES 済みパラメータを使える）、.NET は `OnnxWalkSkill` が `WalkSkill`（`--walk-params` があればそのパラメータ）をベースに自動で残差推論する。`eval_policy.py` も `--base-mode` 省略時はメタデータから判別する。
+- **位相の求め方**: `ik_walk` は IK 歩行の周期位相（`WalkSkill.CurrentCyclePhase`、起動中は 0）。`neutral` はエピソード開始（.NET は `Reset` 後最初の実行）からの経過時間 / 0.52 s。
+- **報酬（追加分）**: 移動指令中・直立中に位相どおりの足だけが接地（`sin 2πφ > 0.2` で左のみ、`< -0.2` で右のみ）していれば `phase_contact_bonus`（0.15）、`ik_walk` では残差の大きさ `-0.01 × ||a||²`。
+
 - **JointSymmetry**: 5 関節（`rlj2`/`rlj6`/`raj2`/`laj3`/`laj4`）の符号反転は通信境界だけで行う。.NET は `Communication/JointSymmetry.cs`、Python は `rl/agent_client.py`。`spec`・`env`・`symmetry`・`OnnxWalkSkill` は論理座標のみを扱う。
-- **左右ミラー**: 論理座標では左右同名の関節は同じ値で鏡像姿勢になる（`Kinematics` の FK テストで確認）。例外は首ヨー `hj1`（符号反転）。センサーは x = 右 の鏡映（ジャイロ `(gx, -gy, -gz)`、加速度・足の点/力 `(-x, y, z)`、速度指令は sideways・turn を反転）。足のローカル座標系が胴体と同じ向き（x = 右）であることは実サーバー（`rcssserver3d`）で確認済み: 左右反転した姿勢の組（股・足首ロール ±8°）で、左右の足の `c.x`・`f.x` は常に同符号で、姿勢を反転すると両足とも符号が反転し、`mirror_observation` の予測と一致した（`c` は 0.01 m 刻みで量子化される）。
+- **左右ミラー**: 論理座標では左右同名の関節は同じ値で鏡像姿勢になる（`Kinematics` の FK テストで確認）。例外は首ヨー `hj1`（符号反転）。センサーは x = 右 の鏡映（ジャイロ `(gx, -gy, -gz)`、加速度・足の点/力 `(-x, y, z)`、速度指令は sideways・turn を反転）。位相クロックは半周期シフト `(-sin, -cos)`。足のローカル座標系が胴体と同じ向き（x = 右）であることは実サーバー（`rcssserver3d`）で確認済み: 左右反転した姿勢の組（股・足首ロール ±8°）で、左右の足の `c.x`・`f.x` は常に同符号で、姿勢を反転すると両足とも符号が反転し、`mirror_observation` の予測と一致した（`c` は 0.01 m 刻みで量子化される）。
 
 ### 5.3 テスト用フィクスチャ
 
-`src/agents/Rcss3d.Agent.Tests/Fixtures/*.onnx`（各数 KB）は `make rl-fixtures` で再生成する（乱数重みの極小モデル、常に 0.5 / NaN を返すモデル、出力次元が契約違反のモデル）。
+`src/agents/Rcss3d.Agent.Tests/Fixtures/*.onnx`（各数 KB）は `make rl-fixtures` で再生成する（乱数重みの極小モデル、常に 0.5 / NaN を返すモデル、出力次元が契約違反のモデル、常に 0 を返す `base_mode = ik_walk` の残差モデル `walk_policy_residual_zero.onnx`）。
 
 ### 5.4 学習済み方策プリセット（`presets/rl/walk_policy.onnx`、type 0）
 
 ```bash
-make agent AGENT_ARGS="--walk-onnx presets/rl/walk_policy.onnx --walk 1 0 0"
+make agent AGENT_ARGS="--walk-onnx presets/rl/walk_policy.onnx --walk-params presets/cmaes/walk_type0.json --walk 1 0 0"
 ```
 
-- 学習条件: `make rl-train RL_ARGS="--total-timesteps 245760 --command-mode forward --symmetry-weight 0.1 --log-std-init -0.9 --checkpoint-freq 81920 --export-onnx"`（120 更新、CPU 約 884 fps、約 4.6 分）。
-- 報酬設計: 直立ゲート付きの 0 シフト速度追従報酬（v = 0 で 0）、生存 0.4、姿勢 0.3、転倒ペナルティ −30、片足支持ボーナス 0.25、行動平滑化ペナルティ。初期 std の引き下げ（`--log-std-init`）と `ent_coef` 0.0 を併用。
+- 方式: **位相クロック（45 次元観測）＋残差 RL（`base_mode = ik_walk`）**。CMA-ES 最適化済み解析 IK 歩行（`presets/cmaes/walk_type0.json`）をベースに、PPO が ±15°（首 ±10°）の残差角を学習する。ONNX の `metadata_props["base_mode"] = "ik_walk"` により、.NET `OnnxWalkSkill` / `eval_policy.py` が自動で残差推論に切り替わる。
+- 学習条件: `make rl-train RL_ARGS="--num-envs 4 --spawn-servers --n-steps 512 --total-timesteps 262144 --base-mode ik_walk --walk-params presets/cmaes/walk_type0.json --command-mode forward --symmetry-weight 0.5 --log-std-init -2.0 --checkpoint-freq 65536 --export-onnx"`（4 並列 Docker コンテナ、128 更新、CPU 約 1,877 fps、約 2.3 分）。
+- 報酬設計: 直立ゲート付きの 0 シフト速度追従報酬（v = 0 で 0）、生存 0.4、姿勢 0.3、転倒ペナルティ −30、片足支持ボーナス 0.25、位相連動交互接地ボーナス 0.15、行動平滑化ペナルティ、残差 L2 ペナルティ −0.01。初期探索ノイズを `--log-std-init -2.0`（std ≈ 0.135、残差約 ±2°）に抑えて安定ベースから探索を開始している。
 - 読み込み・契約・範囲・推論時間は Python（`src/tools/rl/tests/test_rl_preset.py`）と .NET（`OnnxWalkPresetTests`）でテストしている。
 
 実サーバーでの評価（`make rl-eval`、15 秒エピソード × 5 回、type 0）:
 
 | 条件 | 直立時間 | 前進 | 最大横ブレ | 転倒 |
 | --- | --- | --- | --- | --- |
-| ONNX 歩行 `--command 1 0 0`（5 回） | `15.00 s`（全 5 回完走） | 平均 `+0.12 m`（最大 `+0.23 m`） | `0.57 m` | 0/5 |
-| 参考: 旧プリセット（PR #40、.NET 評価 3 回） | `1.0–1.1 s` | `0.33–0.44 m` | `0.05–0.18 m` | 3/3 |
-| 参考: CMA-ES 歩行プリセット（1 回） | `15 s` | `4.18 m` | `0.09 m` | 0/1 |
+| **ONNX 残差歩行** `--command 1 0 0`（5 回） | `15.00 s`（全 5 回完走） | 平均 **`6.02 m`**（`5.95–6.13 m`、約 0.40 m/s） | `1.15 m` | 0/5 |
+| 比較: CMA-ES 解析 IK ベース単体（残差ゼロ、5 回） | `15.00 s`（全 5 回完走） | 平均 `4.14 m`（`4.08–4.16 m`、約 0.28 m/s） | `0.18 m` | 0/5 |
+| ONNX 残差歩行 `--command 0 0 0`（3 回） | `15.00 s`（全 3 回完走） | 平均 `+0.89 m` | `0.45 m` | 0/3 |
+| 参考: 旧プリセット（PR #41、中立姿勢ベース、5 回） | `15.00 s` | 平均 `+0.12 m` | `0.57 m` | 0/5 |
+| 参考: 初版プリセット（PR #40、.NET 評価 3 回） | `1.0–1.1 s` | `0.33–0.44 m` | `0.05–0.18 m` | 3/3 |
 
-- 旧プリセット（PR #40）は前方へ倒れ込んで速度報酬を稼ぐ局所解に収束し約 1 秒で転倒していたが、新しい報酬設計で**倒れ込み局所解を脱出し、15 秒間転倒せずに直立を維持できる**ようになった。
-- ただし前進は 15 秒で約 0.1–0.2 m とほぼ足踏みで、横ブレも大きく、**実用的な歩行速度にはまだ届いていない**。試合や歩行には引き続き CMA-ES プリセット（§4.1）を使う。
-- 残課題: CMA-ES（15 秒で 4.18 m）並みの歩行速度を得るには、観測への歩行位相クロック（sin/cos）の導入と、数百万ステップ規模の継続学習（`--resume`、`--command-mode omni` への移行）が次のステップ。観測の追加は契約変更（`spec.py`・`contract.json`・.NET の `OnnxWalkContract` / `OnnxWalkObservation` を同時に変更）を伴う。
+- 位相クロック＋残差 RL により、**15 秒間無転倒（0/5）を維持したまま前進距離 6.02 m（CMA-ES 単体 4.14 m 比 +45%）** を達成し、実戦水準の高速歩行に到達した。
+- 今後の展開: 現在は `--command-mode forward` で学習しているため、`--command 0 0 0` でわずかに前進ドリフト（+0.89 m）し、前進時の横ブレも CMA-ES 単体より大きい（最大 1.15 m）。横ブレ抑制の報酬調整や `--command-mode omni` での全方位継続学習（`--resume`）でさらに改善できる。
 
 ---
 

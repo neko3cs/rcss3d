@@ -78,3 +78,21 @@ def test_log_std_init_sets_the_initial_action_std_of_the_policy(tmp_path):
     model = SymmetricPPO.load(tmp_path / "model.zip", device="cpu")
     assert model.policy_kwargs["log_std_init"] == -2.0
     assert model.policy.log_std.detach().numpy() == pytest.approx([-2.0] * 22)
+
+
+def test_base_mode_and_walk_params_options_reach_the_env_and_the_onnx_metadata(tmp_path):
+    from pathlib import Path
+
+    from rl.export_onnx import read_base_mode
+    from rl.train_ppo import make_env
+
+    args = build_parser().parse_args([])
+    assert args.base_mode == "neutral" and args.walk_params is None
+    preset = Path(__file__).resolve().parents[4] / "presets" / "cmaes" / "walk_type0.json"
+    env = make_env(build_parser().parse_args(["--base-mode", "ik_walk", "--walk-params", str(preset)]))
+    assert env.config.base_mode == "ik_walk" and env.config.walk_params_path == preset and env.residual
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["--base-mode", "cpg"])
+
+    assert main([*QUICK, "--save-dir", str(tmp_path), "--export-onnx", "--base-mode", "ik_walk"], env_factory=lambda _: RandomObsEnv()) == 0
+    assert read_base_mode(tmp_path / "walk_policy.onnx") == "ik_walk"
