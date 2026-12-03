@@ -20,7 +20,11 @@ public readonly record struct AssignedRole(int Unum, TeamRole Role, Vector2 Targ
 /// <param name="Roles">背番号 → 割り当てた役割。</param>
 /// <param name="ChaserUnum">チェイサーの背番号。ボールが不明なら <c>null</c>。</param>
 /// <param name="Slots">割り当てに使ったフォーメーションの全枠。</param>
-public sealed record RoleAssignmentResult(IReadOnlyDictionary<int, AssignedRole> Roles, int? ChaserUnum, IReadOnlyList<FormationSlot> Slots)
+/// <param name="SupporterUnum">
+/// チェイサー以外でボールの近くに居てよいサポーター（密集回避 <c>MaxTouchGroupSize = 2</c> の 2 人目）の背番号。
+/// チェイサーと GK 枠を除き、ボールまでの距離 + 転倒ペナルティが最小の選手（同コストなら背番号の小さい方）。いなければ <c>null</c>。
+/// </param>
+public sealed record RoleAssignmentResult(IReadOnlyDictionary<int, AssignedRole> Roles, int? ChaserUnum, IReadOnlyList<FormationSlot> Slots, int? SupporterUnum = null)
 {
     /// <summary>背番号 <paramref name="unum"/> の役割。割り当てていなければ <c>null</c>。</summary>
     public AssignedRole? For(int unum) => Roles.TryGetValue(unum, out var role) ? role : null;
@@ -57,7 +61,19 @@ public static class RoleAssignment
     /// <param name="players">自分を含む味方。</param>
     /// <param name="ball">ボール位置（m）。不明なら <c>null</c>（チェイサーなし、フォーメーションはボールが原点にあるとみなす）。</param>
     /// <param name="tactics">戦術係数。<c>null</c> なら <see cref="TacticsParameters.Default"/>。</param>
-    public static RoleAssignmentResult Assign(IReadOnlyList<TeamPlayer> players, Vector2? ball, TacticsParameters? tactics = null)
+    /// <param name="excludeFromChase">
+    /// チェイサーの候補から外す背番号（キックオフ直後の二度蹴り防止など）。<c>null</c> なら除外しない。
+    /// 除外した結果候補がいなければチェイサーなしになる。
+    /// </param>
+    /// <param name="goalkeeperMayChase">
+    /// ボールの位置に関わらず GK をチェイサー候補に含めるか（自チームのゴールキックで GK に蹴らせるため）。既定 <c>false</c>。
+    /// </param>
+    public static RoleAssignmentResult Assign(
+        IReadOnlyList<TeamPlayer> players,
+        Vector2? ball,
+        TacticsParameters? tactics = null,
+        int? excludeFromChase = null,
+        bool goalkeeperMayChase = false)
     {
         var valid = players
             .Where(p => p.Unum is >= 1 and <= Formation.SlotCount && float.IsFinite(p.Position.X) && float.IsFinite(p.Position.Y))
@@ -66,9 +82,11 @@ public static class RoleAssignment
             .ToList();
         var slots = Formation.ComputeSlots(ball ?? Vector2.Zero, tactics);
         var roles = new Dictionary<int, AssignedRole>();
+        var fallenPenalty = (tactics ?? TacticsParameters.Default).FallenPenalty;
 
         int? chaser = null;
-        if (ball is { } b && SelectChaser(valid, b, (tactics ?? TacticsParameters.Default).FallenPenalty) is { } c)
+        var candidates = excludeFromChase is { } excluded ? valid.Where(p => p.Unum != excluded).ToList() : valid;
+        if (ball is { } b && SelectChaser(candidates, b, fallenPenalty, valid, goalkeeperMayChase) is { } c)
         {
             chaser = c.Unum;
             roles[c.Unum] = new AssignedRole(c.Unum, TeamRole.Chaser, b, null);
@@ -98,7 +116,17 @@ public static class RoleAssignment
                 roles[remaining[i].Unum] = new AssignedRole(remaining[i].Unum, slot.Role, slot.Position, slot.Index);
             }
         }
-        return new RoleAssignmentResult(roles, chaser, slots);
+        int? supporter = null;
+        if (ball is { } ballPosition)
+        {
+            supporter = valid
+                .Where(p => p.Unum != chaser && roles[p.Unum].Role != TeamRole.Goalkeeper)
+                .OrderBy(p => Vector2.Distance(p.Position, ballPosition) + (p.IsFallen ? fallenPenalty : 0.0))
+                .ThenBy(p => p.Unum)
+                .Select(p => (int?)p.Unum)
+                .FirstOrDefault();
+        }
+        return new RoleAssignmentResult(roles, chaser, slots, supporter);
     }
 
     /// <summary>ボールが自陣ペナルティエリア内にあるか。</summary>
@@ -108,10 +136,17 @@ public static class RoleAssignment
     /// <summary>
     /// チェイサーを選ぶ。候補はフィールドプレーヤー全員と、ボールが自陣ペナルティエリア内にあるか他に選手がいなければ GK。
     /// コストはボールまでの距離 + 転倒ペナルティで、同コストなら背番号の小さい方（入力は背番号順）。候補がいなければ <c>null</c>。
+    /// 「他に選手がいない」の判定はチェイサー候補から除外した選手も含む <paramref name="team"/> で行う。
+    /// <paramref name="goalkeeperMayChase"/> なら GK を常に候補にする。
     /// </summary>
-    private static TeamPlayer? SelectChaser(IReadOnlyList<TeamPlayer> players, Vector2 ball, double fallenPenalty)
+    private static TeamPlayer? SelectChaser(
+        IReadOnlyList<TeamPlayer> players,
+        Vector2 ball,
+        double fallenPenalty,
+        IReadOnlyList<TeamPlayer> team,
+        bool goalkeeperMayChase)
     {
-        var goalkeeperEligible = IsInOwnPenaltyArea(ball) || players.All(p => p.Unum == GoalkeeperUnum);
+        var goalkeeperEligible = goalkeeperMayChase || IsInOwnPenaltyArea(ball) || team.All(p => p.Unum == GoalkeeperUnum);
         TeamPlayer? best = null;
         var bestCost = double.PositiveInfinity;
         foreach (var p in players)
