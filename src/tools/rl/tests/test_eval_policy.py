@@ -61,7 +61,14 @@ def test_main_prints_a_table_and_json_and_writes_the_report(tmp_path, capsys):
     assert "| 平均 |" in stdout
     report = json.loads(out.read_text(encoding="utf-8"))
     assert report["summary"]["episodes"] == 3 and report["summary"]["falls"] == 0 and len(report["episodes"]) == 3
+    assert b"\r\n" not in out.read_bytes()
     assert json.loads(stdout.strip().splitlines()[-1]) == report
+
+
+def test_main_rejects_non_positive_episodes(tmp_path, capsys):
+    rc = main(["--policy", str(tmp_path / "dummy.onnx"), "--episodes", "0"])
+    assert rc == 2
+    assert "--episodes" in capsys.readouterr().err
 
 
 def test_load_policy_runs_onnx_and_sb3_models(tmp_path):
