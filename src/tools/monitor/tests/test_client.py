@@ -4,6 +4,7 @@ import threading
 import pytest
 
 from monitor import MonitorClient
+from monitor.client import field_yaw_to_move_rot
 from monitor.framing import FrameDecoder, encode_frame
 
 
@@ -62,8 +63,42 @@ def test_client_receives_state_and_sends_commands():
     assert server.received == [
         "(playMode PlayOn)",
         "(ball (pos 0 0 0.042) (vel 1 0 0))",
-        "(agent (unum 1) (team Left) (move -2 0 0.4 0))",
+        "(agent (unum 1) (team Left) (move -2 0 0.4 -90))",  # フィールド 0°（+x）→ (move) は -90
     ]
+
+
+@pytest.mark.parametrize(
+    ("field_yaw", "move_rot"),
+    [(0, -90), (90, 0), (180, 90), (-90, 180), (270, 180), (-180, 90), (45, -45), (360, -90)],
+)
+def test_field_yaw_to_move_rot_subtracts_90_and_normalizes(field_yaw, move_rot):
+    assert field_yaw_to_move_rot(field_yaw) == pytest.approx(move_rot)
+    assert -180.0 < field_yaw_to_move_rot(field_yaw) <= 180.0
+
+
+class RecordingClient(MonitorClient):
+    def __init__(self):
+        super().__init__()
+        self.sent: list[str] = []
+
+    def send(self, text):
+        self.sent.append(text)
+
+
+def test_set_agent_takes_field_heading_and_sends_move_rot():
+    client = RecordingClient()
+    for rot in (0.0, 90.0, 180.0, -90.0):
+        client.set_agent(2, "Right", (1, 0, 0.4), rot=rot)
+    client.set_agent(2, "Right", (1, 0, 0.4))
+    assert client.sent == [
+        "(agent (unum 2) (team Right) (move 1 0 0.4 -90))",
+        "(agent (unum 2) (team Right) (move 1 0 0.4 0))",
+        "(agent (unum 2) (team Right) (move 1 0 0.4 90))",
+        "(agent (unum 2) (team Right) (move 1 0 0.4 180))",
+        "(agent (unum 2) (team Right) (pos 1 0 0.4))",
+    ]
+    with pytest.raises(ValueError):
+        client.set_agent(2, "Right", (1, 0, 0.4), rot=float("nan"))
 
 
 def test_client_timeout_and_close_detection():

@@ -121,8 +121,8 @@ def _wait(cond, timeout=3.0):
 def test_bridge_relays_and_converts_proxy_commands():
     server, monitor = FakeServer(), FakeMonitor()
     with FatProxyBridge("127.0.0.1", server.port, monitor, left_team="L", right_team="R") as bridge:
-        # MonitorTracker の yaw_deg = -90° がフィールド +x 向き（正面 0°）
-        bridge.update_state([AgentState("Left", 2, (0.0, 0.0, 0.3), -90.0)], (0.3, 0.0, 0.042), 1.0)
+        # MonitorTracker の yaw_deg = 0° がフィールド +x 向き（正面 0°）
+        bridge.update_state([AgentState("Left", 2, (0.0, 0.0, 0.3), 0.0)], (0.3, 0.0, 0.042), 1.0)
         port = bridge.port
         agent = socket.create_connection(("127.0.0.1", port), timeout=3)
         assert _recv_frame(agent) == "hello-from-server"  # サーバー → エージェント
@@ -133,7 +133,7 @@ def test_bridge_relays_and_converts_proxy_commands():
         assert server.received[2] == "(beam -2 0 0)(syn)"  # proxy は除去され、残りが転送される
         assert monitor.event.wait(3)
         unum, team, pos, rot = monitor.agents[0]
-        assert (unum, team) == (2, "Left") and pos[0] == pytest.approx(0.017) and rot == pytest.approx(-90.0)
+        assert (unum, team) == (2, "Left") and pos[0] == pytest.approx(0.017) and rot == pytest.approx(0.0)
         agent.sendall(encode_frame("(proxy kick 10 0 0)(syn)"))
         assert _wait(lambda: monitor.balls)
         assert monitor.balls[0][1][0] == pytest.approx(11.0)
@@ -150,10 +150,10 @@ def test_bridge_relays_and_converts_proxy_commands():
 def test_kick_ignored_when_far_from_ball():
     monitor = FakeMonitor()
     bridge = FatProxyBridge(monitor=monitor)
-    # MonitorTracker の yaw_deg = +90° がフィールド -x 向き（正面 180°）
-    bridge.update_state([AgentState("Right", 1, (5.0, 0.0, 0.3), 90.0)], (0.0, 0.0, 0.042), 1.0)
+    # MonitorTracker の yaw_deg = 180° がフィールド -x 向き
+    bridge.update_state([AgentState("Right", 1, (5.0, 0.0, 0.3), 180.0)], (0.0, 0.0, 0.042), 1.0)
     bridge._apply_kick(("Right", 1), ProxyKick(10, 0, 0))
     assert monitor.balls == []
-    bridge.update_state([AgentState("Right", 1, (0.3, 0.0, 0.3), 90.0)], (0.0, 0.0, 0.042), 2.0)
+    bridge.update_state([AgentState("Right", 1, (0.3, 0.0, 0.3), 180.0)], (0.0, 0.0, 0.042), 2.0)
     bridge._apply_kick(("Right", 1), ProxyKick(10, 0, 0))  # サーバー正面 180°（-x 向き）= チーム基準の前方
     assert monitor.balls[0][1][0] == pytest.approx(-11.0, abs=1e-9)
