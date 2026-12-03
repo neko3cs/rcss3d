@@ -1,3 +1,5 @@
+using Rcss3d.Agent.Model;
+
 namespace Rcss3d.Agent.Skill;
 
 /// <summary>
@@ -52,6 +54,155 @@ public static class KickMotions
             new KeyframeSlot(p.RetractTime, retract),
             new KeyframeSlot(p.RecoverTime, stance),
             new KeyframeSlot(p.FinalHoldTime, stance),
+        ];
+    }
+
+    /// <summary>
+    /// <paramref name="kind"/> のキックのスロット列を返す。<see cref="KickKind.Basic"/> は <see cref="BasicKick"/> と同一で、
+    /// それ以外は同じ <see cref="KickParameters"/>（CMA-ES の最適化対象）から導出するため、基本キックの調整が全種類に反映される。
+    /// </summary>
+    /// <param name="kind">キックの種類。</param>
+    /// <param name="robotType">NAO 異種タイプ（0〜4）。</param>
+    /// <param name="parameters">基準のキックパラメータ。<c>null</c> ならタイプ別の既定値。</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="robotType"/> が 0〜4 の範囲外、または未定義の <paramref name="kind"/>。</exception>
+    public static IReadOnlyList<KeyframeSlot> Create(KickKind kind, int robotType, KickParameters? parameters = null) => kind switch
+    {
+        KickKind.Basic => BasicKick(robotType, parameters),
+        KickKind.PowerShot => PowerShot(robotType, parameters),
+        KickKind.Pass => Pass(robotType, parameters),
+        KickKind.SideLeft => SideKickLeft(robotType, parameters),
+        KickKind.SideRight => SideKickRight(robotType, parameters),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown kick kind."),
+    };
+
+    /// <summary>
+    /// 右足の強いシュート。<see cref="BasicKick"/> より踏み込み（後方への引き）を深く長く取り（股関節を引き、膝を深く曲げる）、
+    /// 蹴り出しを速く高く振り抜く。角度はタイプの可動域へクランプする。
+    /// </summary>
+    /// <param name="robotType">NAO 異種タイプ（0〜4）。</param>
+    /// <param name="parameters">基準のキックパラメータ。<c>null</c> ならタイプ別の既定値。</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="robotType"/> が 0〜4 の範囲外。</exception>
+    public static IReadOnlyList<KeyframeSlot> PowerShot(int robotType, KickParameters? parameters = null)
+    {
+        var p = BaseParameters(robotType, parameters);
+        return ClampToRange(robotType, BasicKick(robotType, p with
+        {
+            LeanTime = p.LeanTime * 1.3,
+            LeanKickHipPitchDeg = p.LeanKickHipPitchDeg - 15.0,
+            LeanKickKneeDeg = p.LeanKickKneeDeg - 10.0,
+            SwingTime = p.SwingTime * 0.85,
+            SwingHipPitchDeg = p.SwingHipPitchDeg + 10.0,
+        }));
+    }
+
+    /// <summary>
+    /// 右足の短・中距離パス。<see cref="BasicKick"/> より準備・踏み込み・復帰を短くし、膝の畳みと振り上げを小さく、
+    /// 蹴り出しをゆっくりにして穏やかに蹴る（全体の時間は <see cref="PowerShot"/> より短い）。
+    /// </summary>
+    /// <param name="robotType">NAO 異種タイプ（0〜4）。</param>
+    /// <param name="parameters">基準のキックパラメータ。<c>null</c> ならタイプ別の既定値。</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="robotType"/> が 0〜4 の範囲外。</exception>
+    public static IReadOnlyList<KeyframeSlot> Pass(int robotType, KickParameters? parameters = null)
+    {
+        var p = BaseParameters(robotType, parameters);
+        return ClampToRange(robotType, BasicKick(robotType, p with
+        {
+            PrepareTime = p.PrepareTime * 0.8,
+            LeanTime = p.LeanTime * 0.8,
+            LeanKickKneeDeg = p.LeanKickKneeDeg + 25.0,
+            SwingTime = p.SwingTime * 1.2,
+            SwingHipPitchDeg = p.SwingHipPitchDeg - 20.0,
+            RetractTime = p.RetractTime * 0.8,
+            RecoverTime = p.RecoverTime * 0.8,
+            FinalHoldTime = p.FinalHoldTime * 0.75,
+        }));
+    }
+
+    /// <summary>
+    /// 右足の横蹴り: 踏み込みで右脚を外へ開いて引き上げ、蹴り出しで股関節ロールを内側へ振ってボールを胴体の左斜め前
+    /// （<see cref="KickKindExtensions.SideKickAngleDeg"/>）へ押し出す。ボールに対して斜めに立ったまま蹴れるため回り込みを減らせる。
+    /// 支持脚・時間・腕は <see cref="KickParameters"/> の値を使い、角度はタイプの可動域へクランプする。
+    /// </summary>
+    /// <param name="robotType">NAO 異種タイプ（0〜4）。</param>
+    /// <param name="parameters">基準のキックパラメータ。<c>null</c> ならタイプ別の既定値。</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="robotType"/> が 0〜4 の範囲外。</exception>
+    public static IReadOnlyList<KeyframeSlot> SideKickLeft(int robotType, KickParameters? parameters = null)
+    {
+        var p = BaseParameters(robotType, parameters);
+        var stance = StancePose(robotType);
+        var lean = new Dictionary<string, double>
+        {
+            ["rlj2"] = SideLeanHipRollDeg,
+            ["rlj3"] = p.LeanKickHipPitchDeg - 25.0,
+            ["rlj4"] = p.LeanKickKneeDeg + 35.0,
+            ["rlj5"] = p.LeanKickAnklePitchDeg,
+            ["llj3"] = p.LeanSupportHipPitchDeg,
+            ["llj4"] = p.LeanSupportKneeDeg,
+            ["llj5"] = p.LeanSupportAnklePitchDeg,
+        };
+        var sweep = new Dictionary<string, double>
+        {
+            ["rlj1"] = p.SwingHipYawDeg * 0.5,
+            ["rlj2"] = SideSwingHipRollDeg,
+            ["rlj3"] = p.LeanKickHipPitchDeg - 20.0,
+            ["rlj4"] = -15.0,
+            ["rlj5"] = p.SwingAnklePitchDeg,
+            ["llj3"] = p.SwingSupportHipPitchDeg,
+            ["llj4"] = 0.0,
+            ["llj5"] = p.SwingSupportAnklePitchDeg,
+            ["raj2"] = p.SwingArmRollDeg,
+        };
+        var retract = new Dictionary<string, double>
+        {
+            ["rlj1"] = 0.0, ["rlj2"] = 0.0,
+            ["rlj3"] = p.RetractHipPitchDeg, ["rlj4"] = p.RetractKneeDeg, ["rlj5"] = p.RetractAnklePitchDeg,
+            ["llj3"] = 20.0, ["llj4"] = -40.0, ["llj5"] = 20.0,
+            ["raj2"] = stance["raj2"],
+        };
+        return ClampToRange(robotType,
+        [
+            new KeyframeSlot(p.PrepareTime, stance),
+            new KeyframeSlot(p.LeanTime, lean),
+            new KeyframeSlot(p.SwingTime * 1.2, sweep),
+            new KeyframeSlot(p.RetractTime, retract),
+            new KeyframeSlot(p.RecoverTime, stance),
+            new KeyframeSlot(p.FinalHoldTime, stance),
+        ]);
+    }
+
+    /// <summary>
+    /// <see cref="SideKickLeft"/> の左右鏡像: 左足を内側へ振り、ボールを胴体の右斜め前へ押し出す。内部表現は対称補正済みのため、
+    /// 関節名の左右を入れ替えるだけで鏡像になる（符号反転は <c>JointSymmetry</c> でだけ行う）。
+    /// </summary>
+    /// <param name="robotType">NAO 異種タイプ（0〜4）。</param>
+    /// <param name="parameters">基準のキックパラメータ。<c>null</c> ならタイプ別の既定値。</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="robotType"/> が 0〜4 の範囲外。</exception>
+    public static IReadOnlyList<KeyframeSlot> SideKickRight(int robotType, KickParameters? parameters = null) =>
+        [.. SideKickLeft(robotType, parameters).Select(GoalkeeperMotions.Mirror)];
+
+    /// <summary>横蹴りの踏み込みで蹴り足を外へ開く股関節ロール（deg、内部表現。正が外転）。</summary>
+    internal const double SideLeanHipRollDeg = 15.0;
+
+    /// <summary>横蹴りの蹴り出しで蹴り足を内へ振る股関節ロール（deg、内部表現。負が内転）。</summary>
+    internal const double SideSwingHipRollDeg = -20.0;
+
+    /// <summary>ロボットタイプを検証し、基準のパラメータ（未指定ならタイプ別の既定値）を返す。</summary>
+    private static KickParameters BaseParameters(int robotType, KickParameters? parameters)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(robotType);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(robotType, 4);
+        return parameters ?? KickParameters.ForRobotType(robotType);
+    }
+
+    /// <summary>全スロットの角度をタイプの可動域へクランプする（導出したキックが可動域を超えないようにする）。</summary>
+    private static IReadOnlyList<KeyframeSlot> ClampToRange(int robotType, IReadOnlyList<KeyframeSlot> slots)
+    {
+        var robot = RobotType.Nao(robotType);
+        return
+        [
+            .. slots.Select(slot => new KeyframeSlot(
+                slot.Duration,
+                slot.Targets.ToDictionary(kv => kv.Key, kv => robot.FindJoint(kv.Key) is { } info ? info.Clamp(kv.Value) : kv.Value))),
         ];
     }
 
