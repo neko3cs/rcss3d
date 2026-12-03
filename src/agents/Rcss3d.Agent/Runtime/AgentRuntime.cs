@@ -200,15 +200,17 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
     }
 
     /// <summary>
-    /// FatProxy（F-18）の指令を追加する。意思決定器がキックを選んでいれば胴体基準のキック方向で <c>(proxy kick ...)</c>、
+    /// FatProxy（F-18）の指令を追加する。意思決定器がキックを選んでいれば胴体基準のキック方向とキックの種類に応じた強さ
+    /// （<see cref="KickKindExtensions.ProxyPowerRatio"/>、種類が不明なら最大）で <c>(proxy kick ...)</c>、
     /// 歩行スキルなら歩行指令を <c>(proxy dash ...)</c>（前後・左右は百分率、旋回は最大 <see cref="EffectorBuilder.ProxyMaxTurnDeg"/> deg）に変換し、
     /// それ以外（待機・起き上がり等）は停止の <c>(proxy dash 0 0 0)</c> を送る。
     /// </summary>
     private void AddProxyCommand(ISkill skill)
     {
-        if (decisionMaker is IKickIntent { KickDirectionDeg: { } kickDirection } && _world.SelfPose.HasEstimate)
+        if (decisionMaker is IKickIntent { KickDirectionDeg: { } kickDirection } intent && _world.SelfPose.HasEstimate)
         {
-            _effectors.AddProxyKick(EffectorBuilder.ProxyMaxKickPower, kickDirection - _world.SelfPose.YawDeg, ProxyKickElevationDeg);
+            var power = EffectorBuilder.ProxyMaxKickPower * (intent.CurrentKickKind?.ProxyPowerRatio() ?? 1.0);
+            _effectors.AddProxyKick(power, kickDirection - _world.SelfPose.YawDeg, ProxyKickElevationDeg);
         }
         else if (skill is IWalkSkill walk)
         {
@@ -280,7 +282,8 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
     /// <summary>
     /// エージェント状態を RoboViz に描画する（F-15）: 頭上注釈と、自己位置の円・向き・状態ラベル、見えているボールと視線、
     /// 味方から聞いたボール（マゼンタの点）、他選手（味方はシアン・相手は赤の点）、意思決定器が公開する目標地点と経路・
-    /// 役割ラベルとフォーメーション目標（マゼンタの円、<see cref="IPathDebugInfo"/>）を描いてバッファを切り替える。
+    /// 役割ラベルとフォーメーション目標（マゼンタの円、<see cref="IPathDebugInfo"/>）、チェイサーの攻撃意図
+    /// （シュート・パス・ドリブルの線とラベル、<see cref="IBallActionDebugInfo"/>）を描いてバッファを切り替える。
     /// 自己位置が未推定なら beam 位置に描く。
     /// セット名と絶対座標への反転にチームサイドが必要なため、サイド確定までは描画しない。
     /// </summary>
@@ -346,6 +349,10 @@ public sealed class AgentRuntime(AgentOptions options, IDecisionMaker decisionMa
                 {
                     _drawer.DrawLine(set, new Vector3(waypointAbs, 0.0f), new Vector3(targetAbs, 0.0f), 1.0f, RgbColor.White);
                 }
+            }
+            if (decisionMaker is IBallActionDebugInfo { CurrentBallAction: { } action })
+            {
+                BallActionVisualizer.Draw(_drawer, set, action, mirror);
             }
         }
         else
