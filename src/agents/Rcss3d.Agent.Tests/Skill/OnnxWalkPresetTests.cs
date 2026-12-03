@@ -19,7 +19,7 @@ public class OnnxWalkPresetTests
     }
 
     [Fact]
-    public void 入出力が観測43次元から行動22次元の契約どおり()
+    public void 入出力が観測45次元から行動22次元の契約どおり()
     {
         using var session = new InferenceSession(PresetPath);
 

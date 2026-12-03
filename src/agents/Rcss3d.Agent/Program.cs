@@ -36,9 +36,13 @@ try
         });
         return 0;
     }
-    onnxWalk = options.WalkOnnxPath is { } onnxPath ? OnnxWalkSkill.Load(onnxPath) : null;
+    var walkParams = options.WalkParamsPath is { } walkPath ? SkillParameterFiles.Load(walkPath, WalkParameters.ForRobotType(typeId)) : null;
+    // 残差方策（ONNX メタデータ base_mode = ik_walk）のベース IK 歩行。--walk-params があればそのパラメータを使う（通常の方策では使われない）。
+    onnxWalk = options.WalkOnnxPath is { } onnxPath
+        ? OnnxWalkSkill.Load(onnxPath, new WalkSkill(walkParams ?? WalkParameters.ForRobotType(typeId)))
+        : null;
     tuning = new SkillTuning(
-        options.WalkParamsPath is { } walkPath ? SkillParameterFiles.Load(walkPath, WalkParameters.ForRobotType(typeId)) : null,
+        walkParams,
         options.KickParamsPath is { } kickPath ? SkillParameterFiles.Load(kickPath, KickParameters.ForRobotType(typeId)) : null,
         options.GetUpParamsPath is { } getUpPath ? SkillParameterFiles.Load(getUpPath, new GetUpParameters()) : null,
         onnxWalk);

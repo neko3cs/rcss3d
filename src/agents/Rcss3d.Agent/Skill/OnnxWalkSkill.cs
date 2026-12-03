@@ -8,6 +8,10 @@ namespace Rcss3d.Agent.Skill;
 /// 22 関節の行動（[-1, 1]）を推論し、<see cref="OnnxWalkContract"/> に従って論理座標の目標角へ変換する。
 /// 目標角は可動範囲でクランプし、<c>JointSymmetry</c> の符号反転は通信層に任せてここでは行わない。
 /// 推論結果が非有限値なら、直前の有効な行動を保持して安全側に倒す。
+/// ONNX メタデータ <c>base_mode</c> が <c>ik_walk</c> のモデルは残差方策として扱い、解析的 IK 歩行（<see cref="WalkSkill"/>）の
+/// 目標角に残差（±<see cref="OnnxWalkContract.ResidualActionScaleDeg"/>°）を加える。観測の位相クロックには、残差モードでは
+/// <see cref="WalkSkill.CurrentCyclePhase"/>、通常モードでは <see cref="Reset"/> 後最初の実行からの経過時間 /
+/// <see cref="OnnxWalkContract.NeutralPhasePeriod"/> を使う。
 /// </summary>
 public sealed class OnnxWalkSkill : IWalkSkill, IDisposable
 {
@@ -38,18 +42,29 @@ public sealed class OnnxWalkSkill : IWalkSkill, IDisposable
     /// <summary>直前の有効な行動（[-1, 1]）。<see cref="Reset"/> で 0（中立姿勢）に戻る。</summary>
     private readonly float[] _lastAction = new float[OnnxWalkContract.ActionDimension];
 
+    /// <summary>残差モードのベースとなる IK 歩行（通常モードでは <c>null</c>。未指定ならロボットタイプの既定で初回実行時に作る）。</summary>
+    private WalkSkill? _residualBase;
+
     /// <summary>外部から与えられた目標指令（正規化済み）。</summary>
     private WalkCommand _target;
+
+    /// <summary>通常モードの位相の基準時刻（<see cref="Reset"/> 後最初の実行時のサーバー時刻。未実行なら <c>null</c>）。</summary>
+    private double? _phaseOrigin;
 
     /// <summary>破棄済みか。</summary>
     private bool _disposed;
 
     /// <summary>読み込み済みセッションからスキルを作る（<paramref name="session"/> の所有権はこのスキルに移る）。</summary>
-    private OnnxWalkSkill(InferenceSession session)
+    /// <param name="session">推論セッション。</param>
+    /// <param name="isResidual">IK 歩行への残差方策か。</param>
+    /// <param name="residualBase">残差モードのベース歩行（通常モードでは使わない）。</param>
+    private OnnxWalkSkill(InferenceSession session, bool isResidual, WalkSkill? residualBase)
     {
         _session = session;
         _input = OrtValue.CreateTensorValueFromMemory(_observation, [1, OnnxWalkContract.ObservationDimension]);
         _inputs = [_input];
+        IsResidual = isResidual;
+        _residualBase = isResidual ? residualBase : null;
     }
 
     /// <summary>スキル名。</summary>
@@ -68,11 +83,22 @@ public sealed class OnnxWalkSkill : IWalkSkill, IDisposable
     /// <summary>推論結果が非有限値・不正な長さ・推論エラーで、直前の行動を保持した回数。</summary>
     public long FallbackCount { get; private set; }
 
+    /// <summary>モデルが IK 歩行への残差方策（ONNX メタデータ <c>base_mode = ik_walk</c>）か。</summary>
+    public bool IsResidual { get; }
+
+    /// <summary>直近の観測に詰めた歩行位相（[0, 1)）。</summary>
+    public double CurrentPhase { get; private set; }
+
     /// <summary>
     /// <c>.onnx</c> を読み込んで契約（入力 <c>obs</c> [N, 観測次元]・出力 <c>action</c> [N, 行動次元]、float32）を検証する。
     /// </summary>
-    /// <exception cref="OnnxWalkException">ファイルが無い、モデルが壊れている、入出力が契約と一致しない。</exception>
-    public static OnnxWalkSkill Load(string path)
+    /// <param name="path">ONNX モデルのパス。</param>
+    /// <param name="residualBase">
+    /// 残差モード（<c>base_mode = ik_walk</c>）のベースにする IK 歩行（<c>--walk-params</c> の反映用）。
+    /// <c>null</c> なら初回実行時にロボットタイプの既定パラメータで作る。通常モードのモデルでは使わない。
+    /// </param>
+    /// <exception cref="OnnxWalkException">ファイルが無い、モデルが壊れている、入出力・メタデータが契約と一致しない。</exception>
+    public static OnnxWalkSkill Load(string path, WalkSkill? residualBase = null)
     {
         if (!File.Exists(path))
         {
@@ -90,7 +116,8 @@ public sealed class OnnxWalkSkill : IWalkSkill, IDisposable
         try
         {
             ValidateContract(session, path);
-            return new OnnxWalkSkill(session);
+            var residual = ReadBaseMode(session, path) == OnnxWalkContract.IkWalkBaseMode;
+            return new OnnxWalkSkill(session, residual, residualBase);
         }
         catch
         {
@@ -105,22 +132,41 @@ public sealed class OnnxWalkSkill : IWalkSkill, IDisposable
     /// <summary>終了しない（常に <c>false</c>）。</summary>
     public bool IsFinished() => false;
 
-    /// <summary>直前の行動を中立姿勢へ戻す（目標指令は保持）。</summary>
-    public void Reset() => Array.Clear(_lastAction);
+    /// <summary>直前の行動を 0（中立姿勢・残差なし）へ戻し、位相とベース歩行を初期化する（目標指令は保持）。</summary>
+    public void Reset()
+    {
+        Array.Clear(_lastAction);
+        _phaseOrigin = null;
+        CurrentPhase = 0.0;
+        _residualBase?.Reset();
+    }
 
     /// <summary>現在のセンサー値から方策を 1 回推論し、全関節の目標角（deg・論理座標）を返す。</summary>
     public JointTargets Execute(WorldModel world, BodyModel body)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        OnnxWalkObservation.Fill(_observation, body, _target);
+        JointTargets? baseTargets = null;
+        if (IsResidual)
+        {
+            _residualBase ??= new WalkSkill(WalkParameters.ForRobotType(body.Type.TypeId));
+            _residualBase.TargetCommand = _target;
+            baseTargets = _residualBase.Execute(world, body);
+            CurrentPhase = _residualBase.CurrentCyclePhase;
+        }
+        else
+        {
+            CurrentPhase = NeutralPhase(world.ServerTime);
+        }
+        OnnxWalkObservation.Fill(_observation, body, _target, CurrentPhase);
         Infer();
 
+        // ゲインは学習時（Python `agent_client`）と同じ契約値に固定する（残差モードでも IK 歩行パラメータの Gain は使わない）。
         var targets = new JointTargets { Gain = OnnxWalkContract.ActionGain };
+        var degrees = OnnxWalkContract.ToTargets(_lastAction, baseTargets, IsResidual);
         var names = OnnxWalkContract.JointNames;
         for (var i = 0; i < names.Count; i++)
         {
-            var degrees = OnnxWalkContract.NeutralDeg[i] + (OnnxWalkContract.ActionScaleDeg[i] * _lastAction[i]);
-            targets[names[i]] = body.Type.FindJoint(names[i])?.Clamp(degrees) ?? degrees;
+            targets[names[i]] = body.Type.FindJoint(names[i])?.Clamp(degrees[i]) ?? degrees[i];
         }
         foreach (var toe in ToeJoints)
         {
@@ -169,6 +215,34 @@ public sealed class OnnxWalkSkill : IWalkSkill, IDisposable
         {
             FallbackCount++;
         }
+    }
+
+    /// <summary>
+    /// 通常モードの位相: <see cref="Reset"/> 後最初の実行時刻を 0 とし、経過時間を <see cref="OnnxWalkContract.NeutralPhasePeriod"/> で割った余り
+    /// （Python の <c>Rcss3dWalkEnv</c> と同じく経過時間は 1 µs に丸める）。時刻が非有限なら直前の位相を保つ。
+    /// </summary>
+    private double NeutralPhase(double serverTime)
+    {
+        if (!double.IsFinite(serverTime))
+        {
+            return CurrentPhase;
+        }
+        _phaseOrigin ??= serverTime;
+        var elapsed = Math.Round(Math.Max(0.0, serverTime - _phaseOrigin.Value), 6);
+        return (elapsed / OnnxWalkContract.NeutralPhasePeriod) % 1.0;
+    }
+
+    /// <summary>ONNX メタデータの <c>base_mode</c> を読む（無ければ <c>neutral</c>）。</summary>
+    /// <exception cref="OnnxWalkException">未知の <c>base_mode</c>。</exception>
+    private static string ReadBaseMode(InferenceSession session, string path)
+    {
+        if (!session.ModelMetadata.CustomMetadataMap.TryGetValue(OnnxWalkContract.BaseModeKey, out var mode))
+        {
+            return OnnxWalkContract.NeutralBaseMode;
+        }
+        return mode is OnnxWalkContract.NeutralBaseMode or OnnxWalkContract.IkWalkBaseMode
+            ? mode
+            : throw new OnnxWalkException($"ONNX model '{path}' has unknown metadata {OnnxWalkContract.BaseModeKey}='{mode}' (expected '{OnnxWalkContract.NeutralBaseMode}' or '{OnnxWalkContract.IkWalkBaseMode}').");
     }
 
     /// <summary>全要素が有限か。</summary>

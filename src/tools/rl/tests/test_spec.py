@@ -13,7 +13,8 @@ def sample_obs(seed=0):
 
 
 def test_dimensions_and_joint_order():
-    assert spec.OBS_DIM == 43 and spec.ACT_DIM == 22
+    assert spec.OBS_DIM == 45 and spec.ACT_DIM == 22
+    assert spec.OBS_PHASE == slice(43, 45)
     assert len(spec.JOINT_NAMES) == len(set(spec.JOINT_NAMES)) == 22
     assert spec.JOINT_NAMES[:2] == ("hj1", "hj2") and spec.JOINT_NAMES[-1] == "rlj6"
 
@@ -46,6 +47,7 @@ def test_pack_observation_layout_and_scaling():
     assert obs[spec.OBS_LEFT_FOOT] == pytest.approx([0.1, 0.2, 0.3, 0.02, 0.04, 0.6])
     assert not obs[spec.OBS_RIGHT_FOOT].any()  # 接触なしは 0
     assert obs[spec.OBS_TARGET] == pytest.approx([0.5, -0.25, 1.0])
+    assert obs[spec.OBS_PHASE] == pytest.approx([0.0, 1.0])  # 位相の既定 0 → (sin, cos) = (0, 1)
 
 
 def test_pack_observation_sanitizes_non_finite_missing_and_out_of_range_command():
@@ -112,6 +114,46 @@ def test_mirror_accepts_torch_tensors_and_matches_numpy():
     torch = pytest.importorskip("torch")
     obs = np.stack([sample_obs(i) for i in range(3)])
     assert np.allclose(spec.mirror_observation(torch.as_tensor(obs)).numpy(), spec.mirror_observation(obs))
+
+
+@pytest.mark.parametrize("phase, expected", [(0.0, (0.0, 1.0)), (0.25, (1.0, 0.0)), (0.5, (0.0, -1.0)), (0.75, (-1.0, 0.0)), (1.25, (1.0, 0.0))])
+def test_pack_observation_writes_the_phase_clock(phase, expected):
+    obs = spec.pack_observation({}, (0, 0, 0), (0, 0, 0), None, None, (0, 0, 0), phase=phase)
+    assert obs[spec.OBS_PHASE] == pytest.approx(expected, abs=1e-6)
+    nan = spec.pack_observation({}, (0, 0, 0), (0, 0, 0), None, None, (0, 0, 0), phase=float("nan"))
+    assert nan[spec.OBS_PHASE] == pytest.approx([0.0, 1.0])
+
+
+def test_mirror_shifts_the_phase_clock_by_half_a_cycle():
+    for phase in (0.1, 0.3, 0.62, 0.9):
+        obs = spec.pack_observation({}, (0, 0, 0), (0, 0, 0), None, None, (0, 0, 0), phase=phase)
+        shifted = spec.pack_observation({}, (0, 0, 0), (0, 0, 0), None, None, (0, 0, 0), phase=phase + 0.5)
+        mirrored = spec.mirror_observation(obs)
+        assert mirrored[spec.OBS_PHASE] == pytest.approx(shifted[spec.OBS_PHASE], abs=1e-6)
+        assert np.allclose(spec.mirror_observation(mirrored), obs)
+
+
+def test_action_to_targets_deg_without_base_matches_the_neutral_conversion():
+    action = np.random.default_rng(2).uniform(-1.2, 1.2, size=spec.ACT_DIM)
+    assert spec.action_to_targets_deg(action) == spec.action_to_targets(action)
+    assert spec.action_to_targets_deg(action, None, residual=False) == spec.action_to_targets(action)
+
+
+def test_residual_targets_add_scaled_action_to_the_base_pose_and_clamp():
+    base = {name: 10.0 for name in spec.JOINT_NAMES}
+    base["llj4"] = -129.0  # 下限近く
+    action = np.full(spec.ACT_DIM, 0.5)
+    action[spec.JOINT_NAMES.index("llj4")] = -1.0
+    out = spec.action_to_targets_deg(action, base, residual=True)
+
+    assert out["hj1"] == pytest.approx(10.0 + spec.RESIDUAL_HEAD_SCALE_DEG * 0.5)
+    assert out["llj3"] == pytest.approx(10.0 + spec.RESIDUAL_ACTION_SCALE_DEG * 0.5)
+    assert out["rlj2"] == pytest.approx(17.5)  # 反転関節も論理座標のまま加算する
+    assert out["llj4"] == pytest.approx(-130.0)  # 可動域でクランプ
+    assert spec.action_to_targets_deg(np.zeros(spec.ACT_DIM), base, residual=True)["llj3"] == pytest.approx(10.0)
+    # 基準姿勢を省略した残差は中立姿勢基準
+    assert spec.action_to_targets_deg(np.ones(spec.ACT_DIM), residual=True)["llj3"] == pytest.approx(20.0 + 15.0)
+    assert (spec.RESIDUAL_ACTION_SCALE_DEG, spec.RESIDUAL_HEAD_SCALE_DEG) == (15.0, 10.0)
 
 
 def test_contract_json_is_up_to_date():

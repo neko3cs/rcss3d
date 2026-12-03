@@ -84,7 +84,7 @@ def test_constant_policy_returns_the_value_for_any_batch_and_supports_nan(tmp_pa
 
     nan_out = session(build_constant_policy(tmp_path / "nan.onnx", float("nan"))).run(["action"], {"obs": np.zeros((1, spec.OBS_DIM), dtype=np.float32)})[0]
     assert np.isnan(nan_out).all()
-    assert path.stat().st_size < 4 * 1024
+    assert path.stat().st_size < 8 * 1024  # 重み [OBS_DIM, ACT_DIM] の float32 が大半
 
 
 def test_cli_writes_constant_models_including_wrong_action_size(tmp_path):
@@ -92,3 +92,38 @@ def test_cli_writes_constant_models_including_wrong_action_size(tmp_path):
     assert main(["--constant", "0", "--act-dim", "3", "--out", str(tmp_path / "bad.onnx")]) == 0
     out = session(tmp_path / "bad.onnx").run(["action"], {"obs": np.zeros((1, spec.OBS_DIM), dtype=np.float32)})[0]
     assert out.shape == (1, 3)
+
+
+def test_export_embeds_the_base_mode_metadata(tmp_path):
+    from rl.export_onnx import read_base_mode
+
+    neutral = export_policy(build_untrained_model(0, (8,)), tmp_path / "neutral.onnx")
+    residual = export_policy(build_untrained_model(0, (8,)), tmp_path / "residual.onnx", base_mode="ik_walk")
+    assert read_base_mode(neutral) == "neutral" and read_base_mode(residual) == "ik_walk"
+    assert {p.key: p.value for p in onnx.load(str(residual)).metadata_props}["base_mode"] == "ik_walk"
+    assert session(residual).get_modelmeta().custom_metadata_map["base_mode"] == "ik_walk"  # .NET の CustomMetadataMap と同じ経路
+    with pytest.raises(ValueError):
+        export_policy(build_untrained_model(0, (8,)), tmp_path / "bad.onnx", base_mode="cpg")
+
+
+def test_read_base_mode_defaults_to_neutral_without_metadata(tmp_path):
+    from rl.export_onnx import read_base_mode, write_base_mode
+
+    path = build_constant_policy(tmp_path / "c.onnx", 0.0)
+    model = onnx.load(str(path))
+    del model.metadata_props[:]
+    onnx.save(model, str(path))
+    assert read_base_mode(path) == "neutral"
+    write_base_mode(path, "ik_walk")
+    write_base_mode(path, "ik_walk")  # 上書きしても重複しない
+    assert [p.key for p in onnx.load(str(path)).metadata_props] == ["base_mode"] and read_base_mode(path) == "ik_walk"
+
+
+def test_cli_writes_a_residual_constant_fixture(tmp_path, capsys):
+    from rl.export_onnx import read_base_mode
+
+    path = tmp_path / "residual_zero.onnx"
+    assert main(["--constant", "0", "--base-mode", "ik_walk", "--out", str(path)]) == 0
+    assert read_base_mode(path) == "ik_walk" and "base_mode=ik_walk" in capsys.readouterr().out
+    out = session(path).run(["action"], {"obs": np.ones((2, spec.OBS_DIM), dtype=np.float32)})[0]
+    assert out.shape == (2, spec.ACT_DIM) and not out.any()
