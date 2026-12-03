@@ -344,3 +344,108 @@ def test_tracking_reward_is_zero_when_standing_still_under_a_moving_command():
     slow, matched = tracking((0.25, 0.0)), tracking((0.5, 0.0))
     assert 0.0 < slow < matched
     assert matched == pytest.approx(RewardWeights().linear)
+
+
+# ---- 歩行位相クロックと残差学習（base_mode）--------------------------------------
+
+
+def make_mode_env(base_mode="neutral", command=(1.0, 0.0, 0.0), agent_kwargs=None, episode_steps=10, **config_kwargs):
+    agent = FakeAgent(**(agent_kwargs or {}))
+    monitor = FakeMonitor(agent)
+    config = EnvConfig(
+        stand_probability=0.0, command_low=command, command_high=command, settle_steps=3, episode_steps=episode_steps, base_mode=base_mode, **config_kwargs
+    )
+    return Rcss3dWalkEnv(agent, monitor, config), agent
+
+
+def test_neutral_mode_phase_clock_starts_at_reset_and_advances_with_server_time():
+    env, agent = make_mode_env(phase_period_s=0.52)
+    obs, info = env.reset(seed=0)
+    origin = agent.time
+    assert info["phase"] == 0.0 and obs[spec.OBS_PHASE] == pytest.approx([0.0, 1.0])
+    for step in range(1, 40):
+        obs, *_, info = env.step(np.zeros(spec.ACT_DIM))
+        expected = ((agent.time - origin) / 0.52) % 1.0
+        assert info["phase"] == pytest.approx(expected) and step * DT == pytest.approx(agent.time - origin)
+        assert obs[spec.OBS_PHASE] == pytest.approx([math.sin(2 * math.pi * expected), math.cos(2 * math.pi * expected)], abs=1e-6)
+    assert not env.residual and info["reward_terms"]["residual_l2"] == 0.0
+    assert env.reset(seed=0)[1]["phase"] == 0.0  # 次のエピソードも位相 0 から
+
+
+def test_base_mode_and_phase_period_are_validated():
+    assert EnvConfig().base_mode == "neutral" and EnvConfig().phase_period_s == spec.NEUTRAL_PHASE_PERIOD_S
+    with pytest.raises(ValueError):
+        EnvConfig(base_mode="cpg")
+    with pytest.raises(ValueError):
+        EnvConfig(phase_period_s=0.0)
+
+
+def test_ik_walk_zero_residual_sends_exactly_the_ik_walk_targets():
+    from rl.ik_walk_base import IkWalkBase
+
+    env, agent = make_mode_env("ik_walk", episode_steps=80)
+    reference = IkWalkBase()
+    env.reset(seed=0)
+    assert env.residual
+    expected, phase = reference.step(agent.time, (1.0, 0.0, 0.0), agent.targets[-1])  # reset 直後の時刻・関節角で起動
+    phases = [phase]
+    for _ in range(80):
+        _, _, terminated, truncated, info = env.step(np.zeros(spec.ACT_DIM))
+        assert agent.targets[-1] == pytest.approx(expected)
+        assert info["reward_terms"]["residual_l2"] == 0.0
+        expected, phase = reference.step(agent.time, (1.0, 0.0, 0.0))
+        assert info["phase"] == pytest.approx(phase)
+        phases.append(phase)
+    assert truncated and phases[0] == 0.0 and max(phases) > 0.5  # 起動（0.6 s）後は IK 歩行の位相が進む
+
+
+def test_ik_walk_residual_is_added_to_the_base_and_penalized():
+    env, agent = make_mode_env("ik_walk")
+    env.reset(seed=0)
+    base = dict(env._base_targets)
+    action = np.full(spec.ACT_DIM, 0.4)
+    info = env.step(action)[4]
+    assert agent.targets[-1] == spec.action_to_targets_deg(action, base, residual=True)
+    assert agent.targets[-1]["llj3"] == pytest.approx(min(100.0, base["llj3"] + 15.0 * 0.4))
+    assert info["reward_terms"]["residual_l2"] == pytest.approx(-RewardWeights().residual_l2_penalty * spec.ACT_DIM * 0.16)
+
+
+def test_ik_walk_uses_the_walk_params_file():
+    from pathlib import Path
+
+    preset = Path(__file__).resolve().parents[4] / "presets" / "cmaes" / "walk_type0.json"
+    env, _ = make_mode_env("ik_walk", walk_params_path=preset)
+    assert env._ik_base.params.step_period == pytest.approx(0.22048359958053032)
+
+
+@pytest.mark.parametrize(
+    "phase, left, right, expected",
+    [
+        (0.25, True, False, True),  # 前半: 左支持・右遊脚
+        (0.25, False, True, False),
+        (0.75, False, True, True),  # 後半: 右支持・左遊脚
+        (0.75, True, False, False),
+        (0.25, True, True, False),  # 両足接地
+        (0.01, True, False, False),  # |sin| ≤ 0.2 は対象外
+    ],
+)
+def test_phase_contact_bonus_rewards_contacts_matching_the_phase(phase, left, right, expected):
+    foot = (0.0, 0.0, 0.0, 0.0, 0.0, 20.0)
+    env, _ = make_mode_env(agent_kwargs={"left_foot": foot if left else None, "right_foot": foot if right else None})
+    env.reset(seed=0)
+    env._phase = phase
+    terms = env.step(np.zeros(spec.ACT_DIM))[4]["reward_terms"]
+    assert terms["phase_contact"] == (RewardWeights().phase_contact_bonus if expected else 0.0)
+
+
+def test_phase_contact_bonus_needs_a_moving_command():
+    foot = (0.0, 0.0, 0.0, 0.0, 0.0, 20.0)
+    env, _ = make_mode_env(command=(0.0, 0.0, 0.0), agent_kwargs={"left_foot": foot})
+    env.reset(seed=0)
+    env._phase = 0.25
+    assert env.step(np.zeros(spec.ACT_DIM))[4]["reward_terms"]["phase_contact"] == 0.0
+
+
+def test_ik_walk_env_passes_the_gymnasium_checker():
+    env, _ = make_mode_env("ik_walk")
+    check_env(env, skip_render_check=True)

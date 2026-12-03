@@ -93,6 +93,7 @@ rl-fixtures: ## .NET テスト用の極小 ONNX フィクスチャを再生成
 	uv run --project $(TOOLS_PROJ) --group rl python -W ignore $(TOOLS_PROJ)/rl/export_onnx.py --constant 0.5 --out $(ONNX_FIXTURES)/walk_policy_const.onnx
 	uv run --project $(TOOLS_PROJ) --group rl python -W ignore $(TOOLS_PROJ)/rl/export_onnx.py --constant nan --out $(ONNX_FIXTURES)/walk_policy_nan.onnx
 	uv run --project $(TOOLS_PROJ) --group rl python -W ignore $(TOOLS_PROJ)/rl/export_onnx.py --constant 0 --act-dim 3 --out $(ONNX_FIXTURES)/walk_policy_bad_shape.onnx
+	uv run --project $(TOOLS_PROJ) --group rl python -W ignore $(TOOLS_PROJ)/rl/export_onnx.py --constant 0 --base-mode ik_walk --out $(ONNX_FIXTURES)/walk_policy_residual_zero.onnx
 
 team: agent-build ## 1 チーム分（既定 11 体）の .NET 11 エージェントを起動
 	$(LAUNCH_TEAM) --team "$(TEAM)" --players "$(PLAYERS)" $(AGENT_ARGS)

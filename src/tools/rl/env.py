@@ -3,9 +3,13 @@
 エージェントポート 3100（`AgentLink`: センサー取得と関節速度指令）とモニターポート 3200（`MonitorLink`: 配置リセットと
 胴体位置の真値）を使う。両リンクは Protocol で注入できるため、単体テストは偽リンクでサーバーなしに動く。
 
-- 観測・行動: `spec` の契約どおり（観測 43 次元、行動 22 次元 [-1, 1]）。
+- 観測・行動: `spec` の契約どおり（観測 45 次元 = 43 次元のセンサー・指令＋歩行位相クロック (sin, cos)、行動 22 次元 [-1, 1]）。
+- ベース（`base_mode`）: `"neutral"` は中立姿勢＋行動（位相は reset 直後からの経過時間 / `phase_period_s`）、`"ik_walk"` は
+  解析的 IK 歩行（`ik_walk_base.IkWalkBase`、`walk_params_path` で CMA-ES プリセットを適用可）の目標角＋残差行動（±15°）
+  （位相は IK 歩行の 2 ステップ周期の位相）。
 - 報酬（`RewardWeights`）: 生存ボーナス＋直立姿勢報酬＋**直立中だけ**与える有界な速度追従報酬（ガウス型）
-  ＋速度指令中の片足支持ボーナス − 胴体の傾き − 行動の変化量 `||a_t - a_{t-1}||²`。転倒は終了＋大きな罰則。
+  ＋速度指令中の片足支持ボーナス＋位相に合った接地のボーナス − 胴体の傾き − 行動の変化量 `||a_t - a_{t-1}||²`
+  （`ik_walk` ではさらに残差の大きさ `||a_t||²`）。転倒は終了＋大きな罰則。
   直立ゲート（胴体高さ `upright_z` 以上かつ加速度の鉛直成分 `min_upright_acc_z` 以上）により、前方へ倒れ込みながら
   前進して速度報酬を稼ぐ局所解（docs/learning.md §5.4）を構造的に塞ぐ。
 - 速度指令（`command_mode`）: `"omni"` は全方位ランダム（従来どおり）、`"forward"` は前進のみ（カリキュラムのフェーズ 1 用）。
@@ -16,18 +20,21 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Mapping, Protocol
 
 import gymnasium as gym
 import numpy as np
 
 from .agent_client import AgentClient, Sensors
+from .ik_walk_base import IkWalkBase
 from .spec import (
     ACT_DIM,
     CMD_REFERENCE_VELOCITY,
     CONTROL_PERIOD,
+    NEUTRAL_PHASE_PERIOD_S,
     OBS_DIM,
-    action_to_targets,
+    action_to_targets_deg,
     pack_observation,
 )
 
@@ -97,6 +104,7 @@ class MonitorGateway:
 
 
 COMMAND_MODES = ("forward", "omni")
+BASE_MODES = ("neutral", "ik_walk")
 
 
 @dataclass(frozen=True)
@@ -110,6 +118,9 @@ class RewardWeights:
     tilt: float = 0.5  # 胴体の傾き（水平加速度² / g²）の罰則
     action_rate_penalty: float = 0.005  # ||a_t - a_{t-1}||² の罰則
     single_support_bonus: float = 0.25  # 速度指令中・直立中に片足だけ接地しているときのボーナス
+    phase_contact_bonus: float = 0.15  # 速度指令中・直立中に位相どおりの足だけが接地しているときのボーナス
+    residual_l2_penalty: float = 0.01  # ik_walk のみ: 残差行動 ||a_t||² の罰則
+    phase_threshold: float = 0.2  # |sin 2πφ| がこれを超える区間だけ位相接地ボーナスの対象（両脚支持付近は除外）
     fall_penalty: float = 30.0  # 転倒時の終端罰則（正の値を差し引く）
     linear_sigma2: float = 0.25  # (m/s)²
     yaw_sigma2: float = 0.25  # 参照旋回速度で正規化した二乗誤差
@@ -137,11 +148,19 @@ class EnvConfig:
     command_low: tuple[float, float, float] = (-0.3, -0.3, -0.5)  # omni の指令範囲
     command_high: tuple[float, float, float] = (1.0, 0.3, 0.5)
     forward_range: tuple[float, float] = (0.4, 1.0)  # forward の前進指令範囲（横・旋回は 0）
+    base_mode: str = "neutral"  # "neutral" | "ik_walk"（IK 歩行への残差学習）
+    walk_params_path: Path | None = None  # ik_walk の歩行パラメータ JSON（例: presets/cmaes/walk_type0.json）
+    phase_period_s: float = NEUTRAL_PHASE_PERIOD_S  # neutral の位相クロックの周期（s）
+    robot_type: int = 0  # ik_walk のリンク長・既定パラメータに使う NAO 異種タイプ
     reward: RewardWeights = field(default_factory=RewardWeights)
 
     def __post_init__(self) -> None:
         if self.command_mode not in COMMAND_MODES:
             raise ValueError(f"command_mode must be one of {COMMAND_MODES}, got {self.command_mode!r}")
+        if self.base_mode not in BASE_MODES:
+            raise ValueError(f"base_mode must be one of {BASE_MODES}, got {self.base_mode!r}")
+        if not (math.isfinite(self.phase_period_s) and self.phase_period_s > 0.0):
+            raise ValueError(f"phase_period_s must be positive, got {self.phase_period_s!r}")
 
 
 def _wrap_deg(angle: float) -> float:
@@ -166,6 +185,20 @@ class Rcss3dWalkEnv(gym.Env):
         self._command = np.zeros(3)
         self._prev_action = np.zeros(ACT_DIM)
         self._steps = 0
+        self._ik_base = IkWalkBase(self.config.walk_params_path, self.config.robot_type) if self.residual else None
+        self._base_targets: dict[str, float] | None = None
+        self._phase = 0.0
+        self._phase_origin: float | None = None
+
+    @property
+    def residual(self) -> bool:
+        """行動が IK 歩行への残差か（`base_mode == "ik_walk"`）。"""
+        return self.config.base_mode == "ik_walk"
+
+    @property
+    def phase(self) -> float:
+        """直近の観測に詰めた歩行位相 [0, 1)。"""
+        return self._phase
 
     # ---- gymnasium API ---------------------------------------------------------
     def reset(self, *, seed: int | None = None, options: dict | None = None):
@@ -173,9 +206,12 @@ class Rcss3dWalkEnv(gym.Env):
         self._ensure_connected()
         cfg = self.config
         self._monitor.reset_agent(cfg.unum, cfg.side, cfg.start_xy, cfg.start_yaw_deg, cfg.start_z)
-        neutral = action_to_targets(np.zeros(ACT_DIM))
+        neutral = action_to_targets_deg(np.zeros(ACT_DIM))
         for _ in range(cfg.settle_steps):
             self._sensors = self._agent.step(neutral)
+        if self._ik_base is not None:
+            self._ik_base.reset()
+        self._phase_origin: float | None = None
         self._pose = self._monitor.torso_pose()
         self._last_velocity = (0.0, 0.0)
         self._last_yaw_rate = 0.0
@@ -184,12 +220,14 @@ class Rcss3dWalkEnv(gym.Env):
         command = (options or {}).get("command")
         self._fixed_command = None if command is None else np.clip(np.asarray(command, dtype=np.float64), -1.0, 1.0)
         self._command = self._sample_command()
-        return self._observation(), {"command": self._command.copy(), "torso_pos": self._pose.pos, "yaw_deg": self._pose.yaw_deg}
+        self._update_phase()
+        return self._observation(), {"command": self._command.copy(), "torso_pos": self._pose.pos, "yaw_deg": self._pose.yaw_deg, "phase": self._phase}
 
     def step(self, action):
         cfg = self.config
         action = np.clip(np.nan_to_num(np.asarray(action, dtype=np.float64), nan=0.0), -1.0, 1.0)
-        self._sensors = self._agent.step(action_to_targets(action))
+        self._sensors = self._agent.step(action_to_targets_deg(action, self._base_targets, residual=self.residual))
+        phase = self._phase  # 報酬は行動を決めたときの位相で評価する
         previous = self._pose
         pose = self._monitor.torso_pose()
         self._pose = pose
@@ -202,12 +240,13 @@ class Rcss3dWalkEnv(gym.Env):
             velocity, yaw_rate = self._velocities(previous, pose)
             self._last_velocity, self._last_yaw_rate = velocity, yaw_rate
         fell = pose.pos[2] < cfg.fall_height
-        terms = self._reward_terms(velocity, yaw_rate, action, pose.pos[2], fell)
+        terms = self._reward_terms(velocity, yaw_rate, action, pose.pos[2], fell, phase)
         reward = sum(terms.values())
         self._prev_action = action
         if not fell and self._steps % cfg.command_change_steps == 0:
             self._command = self._sample_command()
         truncated = not fell and self._steps >= cfg.episode_steps
+        self._update_phase()
         info = {
             "velocity": velocity,
             "yaw_rate": yaw_rate,
@@ -216,6 +255,7 @@ class Rcss3dWalkEnv(gym.Env):
             "upright": self._is_upright(pose.pos[2]),
             "torso_pos": pose.pos,
             "yaw_deg": pose.yaw_deg,
+            "phase": self._phase,
             "reward_terms": terms,
         }
         return self._observation(), float(reward), bool(fell), bool(truncated), info
@@ -243,9 +283,23 @@ class Rcss3dWalkEnv(gym.Env):
             return np.zeros(3)
         return self.np_random.uniform(cfg.command_low, cfg.command_high)
 
+    def _update_phase(self) -> None:
+        """現在のセンサー時刻で歩行位相（と ik_walk のベース目標角）を更新する。次の観測・行動はこれを使う。"""
+        time = self._sensors.time
+        sim_time = float(time) if time is not None and math.isfinite(time) else self._steps * CONTROL_PERIOD
+        if self._ik_base is not None:
+            self._base_targets, self._phase = self._ik_base.step(sim_time, self._command, self._sensors.joints_deg)
+        else:
+            # IK 歩行と同じくエピソード開始（reset 直後の時刻）を位相 0 とする（.NET `OnnxWalkSkill` は Reset 後最初の実行時刻）
+            if self._phase_origin is None:
+                self._phase_origin = sim_time
+            self._base_targets = None
+            elapsed = round(max(0.0, sim_time - self._phase_origin), 6)  # 時刻の差分の丸め誤差でエピソード間の決定性を崩さない
+            self._phase = (elapsed / self.config.phase_period_s) % 1.0
+
     def _observation(self) -> np.ndarray:
         s = self._sensors
-        return pack_observation(s.joints_deg, s.gyro, s.accel, s.left_foot, s.right_foot, self._command)
+        return pack_observation(s.joints_deg, s.gyro, s.accel, s.left_foot, s.right_foot, self._command, self._phase)
 
     @staticmethod
     def _velocities(previous: TorsoPose | None, pose: TorsoPose) -> tuple[tuple[float, float], float]:
@@ -270,13 +324,15 @@ class Rcss3dWalkEnv(gym.Env):
         threshold = self.config.reward.contact_force
         return tuple(foot is not None and len(foot) >= 6 and foot[5] > threshold for foot in (self._sensors.left_foot, self._sensors.right_foot))
 
-    def _reward_terms(self, velocity: tuple[float, float], yaw_rate: float, action: np.ndarray, torso_z: float, fell: bool) -> dict[str, float]:
+    def _reward_terms(
+        self, velocity: tuple[float, float], yaw_rate: float, action: np.ndarray, torso_z: float, fell: bool, phase: float = 0.0
+    ) -> dict[str, float]:
         """報酬の内訳。合計がそのステップの報酬になる。"""
         cfg, w = self.config, self.config.reward
         ax, ay, az = self._sensors.accel
         upright = not fell and self._is_upright(torso_z)
 
-        tracking = yaw_tracking = single_support = 0.0
+        tracking = yaw_tracking = single_support = phase_contact = 0.0
         if upright:  # 直立ゲート: 倒れ込み・沈み込み中の前進には速度報酬を一切与えない
             ref = self._command * np.asarray(CMD_REFERENCE_VELOCITY)
             linear_error = (velocity[0] - ref[0]) ** 2 + (velocity[1] - ref[1]) ** 2
@@ -290,8 +346,13 @@ class Rcss3dWalkEnv(gym.Env):
                 tracking = w.linear * math.exp(-linear_error / w.linear_sigma2)
             yaw_tracking = w.yaw * math.exp(-yaw_error / w.yaw_sigma2)
             left, right = self._foot_contacts()
-            if float(np.linalg.norm(self._command)) > w.moving_command and left != right:
-                single_support = w.single_support_bonus
+            if float(np.linalg.norm(self._command)) > w.moving_command:
+                if left != right:
+                    single_support = w.single_support_bonus
+                # 位相の前半（sin > 0）は左支持・右遊脚、後半（sin < 0）は右支持・左遊脚（IK 歩行と同じ）
+                s = math.sin(2.0 * math.pi * phase)
+                if (s > w.phase_threshold and left and not right) or (s < -w.phase_threshold and right and not left):
+                    phase_contact = w.phase_contact_bonus
 
         height = min(1.0, max(0.0, (torso_z - cfg.fall_height) / (w.nominal_z - cfg.fall_height)))
         verticality = min(1.0, max(0.0, az / GRAVITY))
@@ -301,7 +362,9 @@ class Rcss3dWalkEnv(gym.Env):
             "tracking": tracking,
             "yaw_tracking": yaw_tracking,
             "single_support": single_support,
+            "phase_contact": phase_contact,
             "tilt": -w.tilt * (ax * ax + ay * ay) / (GRAVITY * GRAVITY),
             "action_rate": -w.action_rate_penalty * float(np.sum((action - self._prev_action) ** 2)),
+            "residual_l2": -w.residual_l2_penalty * float(np.sum(action**2)) if self.residual else 0.0,
             "fall": -w.fall_penalty if fell else 0.0,
         }

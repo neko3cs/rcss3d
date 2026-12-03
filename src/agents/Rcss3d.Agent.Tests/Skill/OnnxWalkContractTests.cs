@@ -32,10 +32,13 @@ public static class OnnxWalkContractTests
             offsets.GetProperty("leftFoot").GetInt32().ShouldBe(OnnxWalkContract.LeftFootOffset);
             offsets.GetProperty("rightFoot").GetInt32().ShouldBe(OnnxWalkContract.RightFootOffset);
             offsets.GetProperty("target").GetInt32().ShouldBe(OnnxWalkContract.TargetOffset);
+            offsets.GetProperty("phase").GetInt32().ShouldBe(OnnxWalkContract.PhaseOffset);
             OnnxWalkContract.LeftFootOffset.ShouldBe(OnnxWalkContract.AccelOffset + 3);
             OnnxWalkContract.RightFootOffset.ShouldBe(OnnxWalkContract.LeftFootOffset + OnnxWalkContract.FootDimension);
             OnnxWalkContract.TargetOffset.ShouldBe(OnnxWalkContract.RightFootOffset + OnnxWalkContract.FootDimension);
-            (OnnxWalkContract.TargetOffset + 3).ShouldBe(OnnxWalkContract.ObservationDimension);
+            OnnxWalkContract.PhaseOffset.ShouldBe(OnnxWalkContract.TargetOffset + 3);
+            (OnnxWalkContract.PhaseOffset + 2).ShouldBe(OnnxWalkContract.ObservationDimension);
+            OnnxWalkContract.ObservationDimension.ShouldBe(45);
         }
 
         [Fact]
@@ -54,6 +57,16 @@ public static class OnnxWalkContractTests
         }
 
         [Fact]
+        public void 残差の倍率と通常モードの位相周期が一致する()
+        {
+            var c = Contract;
+
+            c.GetProperty("residualActionScaleDeg").GetDouble().ShouldBe(OnnxWalkContract.ResidualActionScaleDeg);
+            c.GetProperty("residualHeadScaleDeg").GetDouble().ShouldBe(OnnxWalkContract.ResidualHeadScaleDeg);
+            c.GetProperty("neutralPhasePeriod").GetDouble().ShouldBe(OnnxWalkContract.NeutralPhasePeriod);
+        }
+
+        [Fact]
         public void 論理座標の可動範囲とゲインと速度上限が関節表と関節制御器に一致する()
         {
             var c = Contract;
@@ -67,6 +80,55 @@ public static class OnnxWalkContractTests
             }
             c.GetProperty("maxJointVelocity").GetDouble().ShouldBe(new JointController().MaxVelocity);
         }
+    }
+
+    public class 行動から目標角への変換
+    {
+        /// <summary>全成分が <paramref name="value"/> の行動。</summary>
+        private static float[] Filled(float value)
+        {
+            var action = new float[OnnxWalkContract.ActionDimension];
+            Array.Fill(action, value);
+            return action;
+        }
+
+        [Fact]
+        public void 基準姿勢なしの通常モードは中立姿勢と行動の倍率で変換し可動範囲でクランプする()
+        {
+            var type = RobotType.Nao();
+
+            var targets = OnnxWalkContract.ToTargets(Filled(0.5f), null, residual: false);
+            var extreme = OnnxWalkContract.ToTargets(Filled(float.NaN), null, residual: false);
+
+            for (var i = 0; i < OnnxWalkContract.ActionDimension; i++)
+            {
+                var joint = type.FindJoint(OnnxWalkContract.JointNames[i])!;
+                targets[i].ShouldBe(joint.Clamp(OnnxWalkContract.NeutralDeg[i] + (OnnxWalkContract.ActionScaleDeg[i] * 0.5)));
+                extreme[i].ShouldBe(OnnxWalkContract.NeutralDeg[i]); // 非有限値は 0
+            }
+        }
+
+        [Fact]
+        public void 残差モードは基準姿勢に残差の倍率を加え反転関節も論理座標のまま可動範囲でクランプする()
+        {
+            var basePose = OnnxWalkContract.JointNames.ToDictionary(n => n, _ => 10.0);
+            basePose["llj4"] = -129.0;
+            var action = Filled(0.5f);
+            action[OnnxWalkContract.JointNames.ToList().IndexOf("llj4")] = -1f;
+
+            var targets = OnnxWalkContract.ToTargets(action, basePose, residual: true);
+
+            var names = OnnxWalkContract.JointNames.ToList();
+            targets[names.IndexOf("hj1")].ShouldBe(10.0 + (OnnxWalkContract.ResidualHeadScaleDeg * 0.5));
+            targets[names.IndexOf("llj3")].ShouldBe(10.0 + (OnnxWalkContract.ResidualActionScaleDeg * 0.5));
+            targets[names.IndexOf("rlj2")].ShouldBe(17.5);
+            targets[names.IndexOf("llj4")].ShouldBe(-130.0);
+            OnnxWalkContract.ToTargets(Filled(5f), null, residual: true)[names.IndexOf("llj3")].ShouldBe(20.0 + 15.0); // [-1, 1] にクランプ
+        }
+
+        [Fact]
+        public void 行動の長さが契約と違えばArgumentExceptionで拒否する() =>
+            Should.Throw<ArgumentException>(() => OnnxWalkContract.ToTargets(new float[3], null, residual: false));
     }
 
     public class 関節表と運動学との整合

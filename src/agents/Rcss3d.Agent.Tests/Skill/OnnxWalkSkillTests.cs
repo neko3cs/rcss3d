@@ -264,4 +264,135 @@ public static class OnnxWalkSkillTests
             Should.Throw<ObjectDisposedException>(() => skill.Execute(World(1.0), new BodyModel(RobotType.Nao())));
         }
     }
+
+    public class 歩行位相と残差モード
+    {
+        /// <summary>残差 0 の残差方策フィクスチャ。</summary>
+        private static string ResidualZero => OnnxFixtures.Path("walk_policy_residual_zero.onnx");
+
+        [Fact]
+        public void メタデータのない通常のモデルは残差モードにならない()
+        {
+            using var skill = OnnxWalkSkill.Load(OnnxFixtures.Path("walk_policy_const.onnx"));
+
+            skill.IsResidual.ShouldBeFalse();
+        }
+
+        [Fact]
+        public void base_modeがik_walkのモデルは残差モードになる()
+        {
+            using var skill = OnnxWalkSkill.Load(ResidualZero);
+
+            skill.IsResidual.ShouldBeTrue();
+        }
+
+        [Fact]
+        public void 通常モードの位相はReset後最初の実行時刻から周期NeutralPhasePeriodで進む()
+        {
+            using var skill = OnnxWalkSkill.Load(OnnxFixtures.Path("walk_policy_tiny.onnx"));
+            var body = OnnxFixtures.BodyWithAllSensors();
+            var period = OnnxWalkContract.NeutralPhasePeriod;
+
+            skill.Execute(World(5.0), body);
+            skill.CurrentPhase.ShouldBe(0.0);
+            skill.Execute(World(5.0 + (period / 4)), body);
+            skill.CurrentPhase.ShouldBe(0.25, 1e-6);
+            skill.Execute(World(5.0 + (period * 1.5)), body);
+            skill.CurrentPhase.ShouldBe(0.5, 1e-6);
+
+            skill.Reset();
+            skill.Execute(World(7.0), body);
+            skill.CurrentPhase.ShouldBe(0.0);
+        }
+
+        [Fact]
+        public void 通常モードは位相を詰めた観測で推論する()
+        {
+            using var skill = OnnxWalkSkill.Load(OnnxFixtures.Path("walk_policy_tiny.onnx"));
+            using var reference = new InferenceSession(OnnxFixtures.Path("walk_policy_tiny.onnx"));
+            var body = OnnxFixtures.BodyWithAllSensors();
+            var command = new WalkCommand(0.6, 0.0, 0.0);
+            skill.TargetCommand = command;
+            skill.Execute(World(1.0), body);
+
+            var targets = skill.Execute(World(1.0 + (OnnxWalkContract.NeutralPhasePeriod / 4)), body);
+
+            var obs = OnnxWalkObservation.Build(body, command, 0.25);
+            obs[OnnxWalkContract.PhaseOffset].ShouldBe(1f, 1e-6f);
+            using var input = OrtValue.CreateTensorValueFromMemory(obs, [1, obs.Length]);
+            using var outputs = reference.Run(new RunOptions(), ["obs"], [input], ["action"]);
+            var action = outputs[0].GetTensorDataAsSpan<float>().ToArray();
+            for (var i = 0; i < OnnxWalkContract.ActionDimension; i++)
+            {
+                targets[OnnxWalkContract.JointNames[i]].ShouldBe(Expected(body.Type, i, Math.Clamp(action[i], -1f, 1f)), 1e-4);
+            }
+        }
+
+        [Fact]
+        public void 残差0ならIK歩行と完全に一致し位相もIK歩行の周期位相になる()
+        {
+            using var skill = OnnxWalkSkill.Load(ResidualZero);
+            var reference = new WalkSkill(RobotType.Nao());
+            var body = UprightBody();
+            var command = new WalkCommand(0.8, 0.2, -0.3);
+            skill.TargetCommand = command;
+            reference.TargetCommand = command;
+
+            var phases = new List<double>();
+            for (var tick = 0; tick < 150; tick++)
+            {
+                var world = World(tick * 0.02);
+                var targets = skill.Execute(world, body);
+                var expected = reference.Execute(world, body);
+
+                targets.Count.ShouldBe(OnnxWalkContract.ActionDimension);
+                targets.Gain.ShouldBe(OnnxWalkContract.ActionGain);
+                foreach (var name in OnnxWalkContract.JointNames)
+                {
+                    targets[name].ShouldBe(expected[name], 1e-12, $"tick {tick} {name}");
+                }
+                skill.CurrentPhase.ShouldBe(reference.CurrentCyclePhase);
+                phases.Add(skill.CurrentPhase);
+            }
+            phases.Max().ShouldBeGreaterThan(0.5); // 起動後に位相が進む
+            skill.FallbackCount.ShouldBe(0);
+        }
+
+        [Fact]
+        public void 残差モードは渡されたWalkSkillのパラメータをベースに使いResetでやり直す()
+        {
+            var parameters = WalkParameters.ForRobotType(0) with { StepPeriod = 0.22, MaxStepX = 0.07 };
+            var custom = new WalkSkill(parameters);
+            using var skill = OnnxWalkSkill.Load(ResidualZero, custom);
+            var reference = new WalkSkill(parameters);
+            var body = UprightBody();
+            skill.TargetCommand = reference.TargetCommand = new WalkCommand(1.0, 0.0, 0.0);
+
+            for (var tick = 0; tick < 100; tick++)
+            {
+                var targets = skill.Execute(World(tick * 0.02), body);
+                var expected = reference.Execute(World(tick * 0.02), body);
+                targets["llj3"].ShouldBe(expected["llj3"], 1e-12);
+            }
+            custom.StepIndex.ShouldBeGreaterThan(0L);
+
+            skill.Reset();
+
+            custom.StepIndex.ShouldBe(-1L);
+            skill.CurrentPhase.ShouldBe(0.0);
+        }
+
+        [Fact]
+        public void 通常のモデルに渡したWalkSkillは使わない()
+        {
+            var custom = new WalkSkill(RobotType.Nao());
+            using var skill = OnnxWalkSkill.Load(OnnxFixtures.Path("walk_policy_const.onnx"), custom);
+            var body = OnnxFixtures.BodyWithAllSensors();
+
+            var targets = skill.Execute(World(1.0), body);
+
+            custom.StepIndex.ShouldBe(-1L);
+            targets["llj3"].ShouldBe(Expected(body.Type, OnnxWalkContract.JointNames.ToList().IndexOf("llj3"), 0.5), 1e-6);
+        }
+    }
 }

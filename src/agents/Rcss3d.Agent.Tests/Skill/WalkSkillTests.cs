@@ -394,9 +394,42 @@ public static class WalkSkillTests
             skill.GaitScale.ShouldBe(0.0);
             skill.StepIndex.ShouldBe(-1L);
             skill.SwingLeg.ShouldBeNull();
+            skill.CurrentCyclePhase.ShouldBe(0.0);
             skill.Execute(World(10.0), UprightBody());
             skill.SwingLeg.ShouldBeNull();
             skill.LeftFoot.Ankle.Z.ShouldBe(skill.RightFoot.Ankle.Z);
+        }
+
+        [Fact]
+        public void 歩行周期の位相は起動中0で2ステップで1周し前半は右脚後半は左脚が遊脚になる()
+        {
+            var skill = new WalkSkill(RobotType.Nao()) { TargetCommand = new WalkCommand(1.0, 0.0, 0.0) };
+            var p = skill.Parameters;
+            var body = UprightBody();
+            var phases = new List<double>();
+
+            for (var i = 0; i * Dt <= p.StartupDuration + (5.5 * p.StepPeriod); i++)
+            {
+                skill.Execute(World(i * Dt), body);
+                phases.Add(skill.CurrentCyclePhase);
+                skill.CurrentCyclePhase.ShouldBeGreaterThanOrEqualTo(0.0);
+                skill.CurrentCyclePhase.ShouldBeLessThan(1.0);
+                if (skill.StepIndex < 0)
+                {
+                    skill.CurrentCyclePhase.ShouldBe(0.0);
+                }
+                else
+                {
+                    skill.CurrentCyclePhase.ShouldBe(((skill.StepIndex % 2) + skill.StepPhase) / 2.0, 1e-12);
+                    skill.SwingLeg.ShouldBe(skill.CurrentCyclePhase < 0.5 ? LegSide.Right : LegSide.Left);
+                }
+            }
+
+            // 1 サイクルあたり Dt / (2 × StepPeriod) ずつ進み、5.5 ステップの間に偶数ステップの開始（2, 4）で 2 回巻き戻る
+            var wraps = phases.Zip(phases.Skip(1)).Count(pair => pair.Second < pair.First);
+            wraps.ShouldBe(2);
+            phases.Zip(phases.Skip(1)).Where(pair => pair.Second > pair.First && pair.First > 0.0)
+                .ShouldAllBe(pair => Math.Abs(pair.Second - pair.First - (Dt / (2 * p.StepPeriod))) < 1e-9);
         }
 
         [Fact]
