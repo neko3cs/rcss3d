@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 import subprocess
 import tempfile
 import time
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import Callable, Mapping, Protocol, Sequence
 
 from monitor import MonitorClient, MonitorTracker
+from monitor.tracker import AgentState
 
 from .evaluators import EpisodeTrace, Sample, StopPredicate
 from .space import get_space
@@ -59,6 +61,8 @@ class MonitorEpisodeRunner:
     client_factory: Callable[[], MonitorClient] | None = None
     connect_timeout: float = 15.0
     poll_timeout: float = 5.0
+    place_tolerance_m: float = 0.25
+    place_tolerance_deg: float = 15.0
 
     def _client(self) -> MonitorClient:
         if self.client_factory is not None:
@@ -91,6 +95,15 @@ class MonitorEpisodeRunner:
     def _is_present(self, tracker: MonitorTracker) -> bool:
         return any(a.team == "Left" and a.unum == self.unum for a in tracker.agents())
 
+    def _is_placed(self, me: AgentState, tracker: MonitorTracker, xy, yaw, ball) -> bool:
+        """`set_agent` / `set_ball` がフレームに反映済みか（反映前のスポーン位置などのフレームを除外する）。"""
+        if math.hypot(me.pos[0] - xy[0], me.pos[1] - xy[1]) > self.place_tolerance_m:
+            return False
+        if abs((me.yaw_deg - yaw + 180.0) % 360.0 - 180.0) > self.place_tolerance_deg:
+            return False
+        b = tracker.ball_position()
+        return b is None or math.hypot(b[0] - ball[0], b[1] - ball[1]) <= self.place_tolerance_m
+
     def _observe(self, client, task, stop, episode_sec, xy, yaw, ball) -> EpisodeTrace:
         client.wait_until(self._is_present, self.connect_timeout)
         client.set_play_mode("PlayOn")
@@ -98,6 +111,8 @@ class MonitorEpisodeRunner:
         client.set_ball(ball)
         samples: list[Sample] = []
         t0: float | None = None
+        # 配置コマンド反映前に届く（キュー済み・生成済みの）フレームを samples[0] にしないよう、反映を待つ上限
+        place_deadline = time.monotonic() + self.connect_timeout
         while True:
             try:
                 tracker = client.poll(self.poll_timeout)
@@ -106,8 +121,14 @@ class MonitorEpisodeRunner:
             now = tracker.time
             me = next((a for a in tracker.agents() if a.team == "Left" and a.unum == self.unum), None)
             if now is None or me is None:
+                if t0 is None and time.monotonic() > place_deadline:
+                    break
                 continue
             if t0 is None:
+                if not self._is_placed(me, tracker, xy, yaw, ball):
+                    if time.monotonic() > place_deadline:
+                        break  # 配置が反映されないまま。誤った初期位置で評価しないよう空の観測で返す
+                    continue
                 t0 = now
             samples.append(Sample(now - t0, me.pos, me.yaw_deg, tracker.ball_position()))
             if now - t0 >= episode_sec or stop(samples):
