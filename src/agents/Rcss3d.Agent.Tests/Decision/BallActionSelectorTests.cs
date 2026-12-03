@@ -575,4 +575,54 @@ public static class BallActionSelectorTests
             BallActionSelector.SelectDribbleTarget(new Vector2(-16f, 0f), [], TacticsParameters.Default).ShouldBe(Goal);
         }
     }
+    /// <summary>キック領域のボールで横蹴りの判定基準がずれ、整ったキックを取り消さないこと（判定基準を胴体の向きにする）。</summary>
+    public class キック領域では胴体の向きで横蹴りを判定する
+    {
+        /// <summary>自機 <paramref name="self"/> が向き <paramref name="yaw"/> で立ち、ボールが胴体基準 (<paramref name="tx"/>, <paramref name="ty"/>) にある状況。</summary>
+        private static Situation BallAtTorso(Vector2 self, double yaw, double tx, double ty)
+        {
+            var (sin, cos) = Math.SinCos(double.DegreesToRadians(yaw));
+            var ball = self + new Vector2((float)((cos * tx) - (sin * ty)), (float)((sin * tx) + (cos * ty)));
+            return new Situation(self, yaw, ball);
+        }
+
+        [Fact]
+        public void ゴールを向き右足の内寄りにボールがあれば横蹴りへ切り替えず強シュートを蹴る()
+        {
+            var body = UprightBodyWithHead();
+            var decision = new SoccerDecisionMaker(RobotType.Nao(), unum: 2);
+            var s = BallAtTorso(new Vector2(9f, 0.12f), 0.0, 0.10, -0.12); // 自機→ボールの向きは −50°（旧判定では SideLeft）
+
+            decision.SelectSkill(Scene(body, s), body).ShouldBeSameAs(decision.PowerShot);
+
+            decision.CurrentKickKind.ShouldBe(KickKind.PowerShot);
+        }
+
+        [Theory]
+        [InlineData(KickKind.SideLeft, -45.0, -0.14)]
+        [InlineData(KickKind.SideRight, 45.0, 0.14)]
+        public void 横蹴りの向きに整い蹴り足の前にボールがあれば取り消さずに横蹴りを蹴る(KickKind kind, double yaw, double ty)
+        {
+            var body = UprightBodyWithHead();
+            var decision = new SoccerDecisionMaker(RobotType.Nao(), unum: 2);
+            var ballTarget = new Vector2(9f, 0f);
+            var (sin, cos) = Math.SinCos(double.DegreesToRadians(yaw));
+            var self = ballTarget - new Vector2((float)((cos * 0.10) - (sin * ty)), (float)((sin * 0.10) + (cos * ty)));
+            var s = BallAtTorso(self, yaw, 0.10, ty); // 自機→ボールの向きは狙いから約 100° ずれる（旧判定では前方キックへ戻る）
+
+            decision.SelectSkill(Scene(body, s), body).ShouldBeSameAs(decision.KickSkillFor(kind));
+
+            decision.CurrentKickKind.ShouldBe(kind);
+        }
+
+        [Fact]
+        public void 胴体の向きを渡さなければ従来どおり自機からボールへの向きで判定する()
+        {
+            var self = new Vector2(-0.10f, 0.12f); // ボール (0, 0) は胴体基準 (0.10, -0.12)
+
+            BallActionSelector.SelectSideKick(self, Vector2.Zero, Goal).ShouldBe(KickKind.SideLeft);
+            BallActionSelector.SelectSideKick(self, Vector2.Zero, Goal, selfYawDeg: 0.0).ShouldBeNull();
+            BallActionSelector.SelectSideKick(self, Vector2.Zero, Goal, selfYawDeg: -45.0).ShouldBe(KickKind.SideLeft);
+        }
+    }
 }
