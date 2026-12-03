@@ -121,6 +121,9 @@ def main(
     policy_loader: Callable[[Path], Policy] = load_policy,
 ) -> int:
     args = build_parser().parse_args(argv)
+    if args.episodes < 1:
+        print("error: --episodes must be >= 1", file=sys.stderr)
+        return 2
     policy = policy_loader(args.policy)
     env = env_factory(args)
     try:
@@ -136,7 +139,7 @@ def main(
     print(json.dumps(report, ensure_ascii=False))
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        args.json_out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        args.json_out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     return 0
 
 
