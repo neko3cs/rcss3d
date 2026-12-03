@@ -1,0 +1,13 @@
+{
+  "stepPeriod": 0.22048359958053032,
+  "stepHeight": 0.021773247123611294,
+  "swayAmplitude": 0.010000455306467038,
+  "maxStepX": 0.06954841706308383,
+  "stanceAnkleZ": -0.284115240794619,
+  "footXOffset": -0.017014087636945507,
+  "footYOffset": 0.05563123604675402,
+  "footPitchDeg": 0.4023895485384923,
+  "commandRampPerStep": 0.3310005638914065,
+  "armSwingDeg": 7.674041064329472,
+  "gain": 0.4163487351957268
+}
