@@ -97,8 +97,28 @@ make agent AGENT_ARGS="--soccer --walk-params presets/cmaes/walk_type0.json --ki
 ```bash
 make server-fast                                        # 高速モードのサーバー
 make rl-train RL_ARGS="--total-timesteps 200000 --export-onnx"   # 学習 → runs/rl/ppo/{model.zip,walk_policy.onnx}
+make rl-eval RL_ARGS="--policy runs/rl/ppo/walk_policy.onnx --episodes 5 --command 1 0 0"   # Python 環境で実機評価
 make agent AGENT_ARGS="--soccer --walk-onnx runs/rl/ppo/walk_policy.onnx"   # .NET エージェントで推論
 ```
+
+カリキュラム学習の例（フェーズ 1: 前進のみ → フェーズ 2: 全方位で継続学習）:
+
+```bash
+make rl-train RL_ARGS="--command-mode forward --total-timesteps 245760 --log-std-init -0.9 --checkpoint-freq 81920"
+make rl-train RL_ARGS="--command-mode omni --resume runs/rl/ppo/model.zip --total-timesteps 1000000 --export-onnx"
+```
+
+| `rl-train` の主なオプション | 内容 |
+| --- | --- |
+| `--command-mode forward\|omni` | 速度指令の生成。`forward` は前進のみ（forward ∈ [0.4, 1.0]、横・旋回 0）、`omni` は全方位ランダム（既定） |
+| `--resume <model.zip>` | 保存済み `SymmetricPPO` から継続学習（通算ステップ数を引き継ぐ。`n_steps`・`batch_size`・学習率は保存値を使い、`--ent-coef` と対称性設定だけ上書き） |
+| `--checkpoint-freq <steps>` | 通算 `steps` ごとに `<save-dir>/checkpoints/model_<steps>.zip` を保存（0 で無効） |
+| `--log-std-init <float>` | 行動分布の初期 log 標準偏差（既定 `-1.0` = std 約 0.37。新規学習時のみ有効）。22 関節の連続制御で std = 1.0 のままだと探索ノイズだけで転倒するため下げている |
+| `--ent-coef <float>` | エントロピー係数（既定 `0.0`） |
+| `--lr` / `--learning-rate`, `--n-steps`, `--batch-size` | PPO のハイパーパラメータ |
+
+- `rl-eval`（`src/tools/rl/eval_policy.py`）は `.onnx`（onnxruntime）または `.zip`（`SymmetricPPO`）を `Rcss3dWalkEnv` 上で `--episodes` 回（既定 15 秒エピソード）実行し、直立時間・前進距離（開始時の向き基準）・最大横ブレ・転倒回数・平均報酬を表と JSON（`--json <path>` で保存）で出力する。`--command` 省略時は `--command-mode` で指令を生成する。
+- 報酬（`env.py` の `RewardWeights`）: 生存ボーナス＋直立姿勢（胴体高さ × 鉛直度）＋**直立時のみ**の速度追従（ガウス型。移動指令時は v = 0 の値を差し引いて正規化する 0 シフト方式で、静止では 0）＋旋回追従＋移動指令中の片足支持ボーナス − 胴体の傾き − 行動変化量 `||a_t − a_{t−1}||²`。転倒時は終端罰則。直立ゲート（胴体高さ `upright_z` 以上かつ加速度の鉛直成分 `min_upright_acc_z` 以上）で、倒れ込みながら速度報酬を稼ぐ局所解を塞ぐ。
 
 - `--walk-onnx` は `--walk` または `--soccer` と併用する（歩行を使うモードだけで意味がある）。FatProxy とは併用できない。指定すると `WalkSkill` の代わりに `OnnxWalkSkill` を使い、`SkillExecutor`・各意思決定器・`JointSymmetry` はそのまま。未指定なら従来動作。
 - モデルが無い・壊れている・入出力が契約と違う場合は終了コード 2 で起動を拒否する。推論結果が非有限値なら直前の有効な行動を保持し、目標角は常に関節の可動範囲へクランプする。
@@ -130,20 +150,21 @@ make agent AGENT_ARGS="--soccer --walk-onnx runs/rl/ppo/walk_policy.onnx"   # .N
 make agent AGENT_ARGS="--walk-onnx presets/rl/walk_policy.onnx --walk 1 0 0"
 ```
 
-- 学習条件: `make rl-train RL_ARGS="--total-timesteps 122880 --export-onnx"`（60 更新、対称性重み 1.0、CPU 約 160 fps、約 12.8 分）。`ep_rew_mean` は `-1.2 → +5.26`、`symmetry_loss` 約 `0.0057`。モデルは約 35 KB の MLP。
-- 読み込み・契約・範囲・推論時間は Python（`src/tools/rl/tests/test_rl_preset.py`）と .NET（`OnnxWalkPresetTests`）でテストしている。.NET の推論は 1 サイクル平均約 `0.02 ms`（p99 約 `0.08 ms`）で、20 ms 予算に対して十分小さい。
+- 学習条件: `make rl-train RL_ARGS="--total-timesteps 245760 --command-mode forward --symmetry-weight 0.1 --log-std-init -0.9 --checkpoint-freq 81920 --export-onnx"`（120 更新、CPU 約 884 fps、約 4.6 分）。
+- 報酬設計: 直立ゲート付きの 0 シフト速度追従報酬（v = 0 で 0）、生存 0.4、姿勢 0.3、転倒ペナルティ −30、片足支持ボーナス 0.25、行動平滑化ペナルティ。初期 std の引き下げ（`--log-std-init`）と `ent_coef` 0.0 を併用。
+- 読み込み・契約・範囲・推論時間は Python（`src/tools/rl/tests/test_rl_preset.py`）と .NET（`OnnxWalkPresetTests`）でテストしている。
 
-実サーバーでの .NET 評価（15 秒エピソード、`score_walk`、type 0）:
+実サーバーでの評価（`make rl-eval`、15 秒エピソード × 5 回、type 0）:
 
-| 条件 | 直立時間 | 前進 | 最大横ずれ | 転倒 |
+| 条件 | 直立時間 | 前進 | 最大横ブレ | 転倒 |
 | --- | --- | --- | --- | --- |
-| ONNX 歩行 `--walk 1 0 0`（3 回） | `1.0–1.1 s` | `0.33–0.44 m` | `0.05–0.18 m` | 3/3 |
-| ONNX 直立 `--walk 0 0 0`（1 回） | `3.0 s` | `0.41 m` | `0.19 m` | 1/1 |
+| ONNX 歩行 `--command 1 0 0`（5 回） | `15.00 s`（全 5 回完走） | 平均 `+0.12 m`（最大 `+0.23 m`） | `0.57 m` | 0/5 |
+| 参考: 旧プリセット（PR #40、.NET 評価 3 回） | `1.0–1.1 s` | `0.33–0.44 m` | `0.05–0.18 m` | 3/3 |
 | 参考: CMA-ES 歩行プリセット（1 回） | `15 s` | `4.18 m` | `0.09 m` | 0/1 |
 
-- **現時点では歩行スキルとして実用にならない**。前方へ倒れ込んで速度報酬を稼ぐ方策に収束しており、Python の学習環境で同じ ONNX を評価しても 0.3–0.6 秒で転倒する。このため .NET 統合の不具合ではなく、方策そのもの（報酬設計と学習量）の問題である。
-- 試合や歩行には引き続き CMA-ES プリセット（§4.1）を使う。このプリセットは、PPO → ONNX → .NET 推論のパイプラインが実モデルで通ることを確認する基準として残している。
-- 改善の方向: 転倒ペナルティ・生存報酬・姿勢報酬の比重を上げて倒れ込みを割に合わなくする報酬の見直し、学習ステップ数の増加（数百万ステップ規模）。
+- 旧プリセット（PR #40）は前方へ倒れ込んで速度報酬を稼ぐ局所解に収束し約 1 秒で転倒していたが、新しい報酬設計で**倒れ込み局所解を脱出し、15 秒間転倒せずに直立を維持できる**ようになった。
+- ただし前進は 15 秒で約 0.1–0.2 m とほぼ足踏みで、横ブレも大きく、**実用的な歩行速度にはまだ届いていない**。試合や歩行には引き続き CMA-ES プリセット（§4.1）を使う。
+- 残課題: CMA-ES（15 秒で 4.18 m）並みの歩行速度を得るには、観測への歩行位相クロック（sin/cos）の導入と、数百万ステップ規模の継続学習（`--resume`、`--command-mode omni` への移行）が次のステップ。観測の追加は契約変更（`spec.py`・`contract.json`・.NET の `OnnxWalkContract` / `OnnxWalkObservation` を同時に変更）を伴う。
 
 ---
 

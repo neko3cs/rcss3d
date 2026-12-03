@@ -4,14 +4,18 @@
 胴体位置の真値）を使う。両リンクは Protocol で注入できるため、単体テストは偽リンクでサーバーなしに動く。
 
 - 観測・行動: `spec` の契約どおり（観測 43 次元、行動 22 次元 [-1, 1]）。
-- 報酬: 速度指令への追従（前後・左右・旋回）＋生存ボーナス − 胴体の傾き − 行動の変化量。転倒は終了＋罰則。
+- 報酬（`RewardWeights`）: 生存ボーナス＋直立姿勢報酬＋**直立中だけ**与える有界な速度追従報酬（ガウス型）
+  ＋速度指令中の片足支持ボーナス − 胴体の傾き − 行動の変化量 `||a_t - a_{t-1}||²`。転倒は終了＋大きな罰則。
+  直立ゲート（胴体高さ `upright_z` 以上かつ加速度の鉛直成分 `min_upright_acc_z` 以上）により、前方へ倒れ込みながら
+  前進して速度報酬を稼ぐ局所解（docs/learning.md §5.4）を構造的に塞ぐ。
+- 速度指令（`command_mode`）: `"omni"` は全方位ランダム（従来どおり）、`"forward"` は前進のみ（カリキュラムのフェーズ 1 用）。
 - 終了: モニターの胴体高さが `fall_height` 未満なら転倒（terminated）、`episode_steps` で打ち切り（truncated）。
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Mapping, Protocol
 
 import gymnasium as gym
@@ -92,6 +96,30 @@ class MonitorGateway:
         self._client.close()
 
 
+COMMAND_MODES = ("forward", "omni")
+
+
+@dataclass(frozen=True)
+class RewardWeights:
+    """報酬の各項の重みと直立ゲートの閾値。"""
+
+    alive_bonus: float = 0.4  # 毎ステップの生存報酬
+    posture: float = 0.3  # 直立姿勢報酬（胴体高さ × 鉛直度、0〜1）の重み
+    linear: float = 3.0  # 並進速度追従（ガウス型、0〜1）の重み
+    yaw: float = 0.5  # 旋回速度追従（ガウス型、0〜1）の重み
+    tilt: float = 0.5  # 胴体の傾き（水平加速度² / g²）の罰則
+    action_rate_penalty: float = 0.005  # ||a_t - a_{t-1}||² の罰則
+    single_support_bonus: float = 0.25  # 速度指令中・直立中に片足だけ接地しているときのボーナス
+    fall_penalty: float = 30.0  # 転倒時の終端罰則（正の値を差し引く）
+    linear_sigma2: float = 0.25  # (m/s)²
+    yaw_sigma2: float = 0.25  # 参照旋回速度で正規化した二乗誤差
+    upright_z: float = 0.28  # これ以上の胴体高さ（m）を直立とみなす
+    min_upright_acc_z: float = 0.8 * GRAVITY  # 加速度の鉛直成分（m/s²）がこれ以上なら直立（約 37° 以内）
+    nominal_z: float = 0.35  # 姿勢報酬が満点になる胴体高さ（m）
+    contact_force: float = 1.0  # 足圧の鉛直成分（N）がこれを超えれば接地
+    moving_command: float = 0.1  # ||cmd|| がこれを超えれば「動け」という指令
+
+
 @dataclass(frozen=True)
 class EnvConfig:
     team: str = "RL"
@@ -105,16 +133,15 @@ class EnvConfig:
     fall_height: float = 0.25  # 胴体高さ（m）がこれ未満なら転倒
     command_change_steps: int = 250
     stand_probability: float = 0.2  # 速度指令を 0 にする確率
-    command_low: tuple[float, float, float] = (-0.3, -0.3, -0.5)
+    command_mode: str = "omni"  # "forward" | "omni"
+    command_low: tuple[float, float, float] = (-0.3, -0.3, -0.5)  # omni の指令範囲
     command_high: tuple[float, float, float] = (1.0, 0.3, 0.5)
-    w_linear: float = 1.0
-    w_yaw: float = 0.5
-    w_alive: float = 0.2
-    w_tilt: float = 0.5
-    w_action_rate: float = 0.05
-    fall_penalty: float = 5.0
-    linear_sigma2: float = 0.1  # (m/s)²
-    yaw_sigma2: float = 0.25  # 参照旋回速度で正規化した二乗誤差
+    forward_range: tuple[float, float] = (0.4, 1.0)  # forward の前進指令範囲（横・旋回は 0）
+    reward: RewardWeights = field(default_factory=RewardWeights)
+
+    def __post_init__(self) -> None:
+        if self.command_mode not in COMMAND_MODES:
+            raise ValueError(f"command_mode must be one of {COMMAND_MODES}, got {self.command_mode!r}")
 
 
 def _wrap_deg(angle: float) -> float:
@@ -154,8 +181,10 @@ class Rcss3dWalkEnv(gym.Env):
         self._last_yaw_rate = 0.0
         self._prev_action = np.zeros(ACT_DIM)
         self._steps = 0
+        command = (options or {}).get("command")
+        self._fixed_command = None if command is None else np.clip(np.asarray(command, dtype=np.float64), -1.0, 1.0)
         self._command = self._sample_command()
-        return self._observation(), {"command": self._command.copy()}
+        return self._observation(), {"command": self._command.copy(), "torso_pos": self._pose.pos, "yaw_deg": self._pose.yaw_deg}
 
     def step(self, action):
         cfg = self.config
@@ -173,14 +202,22 @@ class Rcss3dWalkEnv(gym.Env):
             velocity, yaw_rate = self._velocities(previous, pose)
             self._last_velocity, self._last_yaw_rate = velocity, yaw_rate
         fell = pose.pos[2] < cfg.fall_height
-        reward = self._reward(velocity, yaw_rate, action)
-        if fell:
-            reward -= cfg.fall_penalty
+        terms = self._reward_terms(velocity, yaw_rate, action, pose.pos[2], fell)
+        reward = sum(terms.values())
         self._prev_action = action
         if not fell and self._steps % cfg.command_change_steps == 0:
             self._command = self._sample_command()
         truncated = not fell and self._steps >= cfg.episode_steps
-        info = {"velocity": velocity, "yaw_rate": yaw_rate, "command": self._command.copy(), "fell": fell}
+        info = {
+            "velocity": velocity,
+            "yaw_rate": yaw_rate,
+            "command": self._command.copy(),
+            "fell": fell,
+            "upright": self._is_upright(pose.pos[2]),
+            "torso_pos": pose.pos,
+            "yaw_deg": pose.yaw_deg,
+            "reward_terms": terms,
+        }
         return self._observation(), float(reward), bool(fell), bool(truncated), info
 
     def close(self) -> None:
@@ -198,6 +235,10 @@ class Rcss3dWalkEnv(gym.Env):
 
     def _sample_command(self) -> np.ndarray:
         cfg = self.config
+        if self._fixed_command is not None:
+            return self._fixed_command.copy()
+        if cfg.command_mode == "forward":
+            return np.array([self.np_random.uniform(*cfg.forward_range), 0.0, 0.0])
         if self.np_random.random() < cfg.stand_probability:
             return np.zeros(3)
         return self.np_random.uniform(cfg.command_low, cfg.command_high)
@@ -221,18 +262,46 @@ class Rcss3dWalkEnv(gym.Env):
         left = -math.sin(yaw) * vx_world + math.cos(yaw) * vy_world
         return (forward, left), _wrap_deg(pose.yaw_deg - previous.yaw_deg) / dt
 
-    def _reward(self, velocity: tuple[float, float], yaw_rate: float, action: np.ndarray) -> float:
-        cfg = self.config
-        ref = self._command * np.asarray(CMD_REFERENCE_VELOCITY)
-        linear_error = (velocity[0] - ref[0]) ** 2 + (velocity[1] - ref[1]) ** 2
-        yaw_error = ((yaw_rate - ref[2]) / CMD_REFERENCE_VELOCITY[2]) ** 2
-        ax, ay, _ = self._sensors.accel
-        tilt = (ax * ax + ay * ay) / (GRAVITY * GRAVITY)  # 直立なら 0（重力が胴体 z 軸に乗る）
-        rate = float(np.mean((action - self._prev_action) ** 2))
-        return (
-            cfg.w_linear * math.exp(-linear_error / cfg.linear_sigma2)
-            + cfg.w_yaw * math.exp(-yaw_error / cfg.yaw_sigma2)
-            + cfg.w_alive
-            - cfg.w_tilt * tilt
-            - cfg.w_action_rate * rate
-        )
+    def _is_upright(self, torso_z: float) -> bool:
+        w = self.config.reward
+        return torso_z >= w.upright_z and self._sensors.accel[2] >= w.min_upright_acc_z
+
+    def _foot_contacts(self) -> tuple[bool, bool]:
+        threshold = self.config.reward.contact_force
+        return tuple(foot is not None and len(foot) >= 6 and foot[5] > threshold for foot in (self._sensors.left_foot, self._sensors.right_foot))
+
+    def _reward_terms(self, velocity: tuple[float, float], yaw_rate: float, action: np.ndarray, torso_z: float, fell: bool) -> dict[str, float]:
+        """報酬の内訳。合計がそのステップの報酬になる。"""
+        cfg, w = self.config, self.config.reward
+        ax, ay, az = self._sensors.accel
+        upright = not fell and self._is_upright(torso_z)
+
+        tracking = yaw_tracking = single_support = 0.0
+        if upright:  # 直立ゲート: 倒れ込み・沈み込み中の前進には速度報酬を一切与えない
+            ref = self._command * np.asarray(CMD_REFERENCE_VELOCITY)
+            linear_error = (velocity[0] - ref[0]) ** 2 + (velocity[1] - ref[1]) ** 2
+            yaw_error = ((yaw_rate - ref[2]) / CMD_REFERENCE_VELOCITY[2]) ** 2
+            ref_norm2 = float(ref[0] * ref[0] + ref[1] * ref[1])
+            if ref_norm2 > 1e-6:
+                # 移動指令時に静止 (v = 0) のまま報酬を得られないよう、v = 0 の値を差し引いて [0, 1] 正規化
+                zero_val = math.exp(-ref_norm2 / w.linear_sigma2)
+                tracking = w.linear * max(0.0, (math.exp(-linear_error / w.linear_sigma2) - zero_val) / max(1e-6, 1.0 - zero_val))
+            else:
+                tracking = w.linear * math.exp(-linear_error / w.linear_sigma2)
+            yaw_tracking = w.yaw * math.exp(-yaw_error / w.yaw_sigma2)
+            left, right = self._foot_contacts()
+            if float(np.linalg.norm(self._command)) > w.moving_command and left != right:
+                single_support = w.single_support_bonus
+
+        height = min(1.0, max(0.0, (torso_z - cfg.fall_height) / (w.nominal_z - cfg.fall_height)))
+        verticality = min(1.0, max(0.0, az / GRAVITY))
+        return {
+            "alive": 0.0 if fell else w.alive_bonus,
+            "posture": 0.0 if fell else w.posture * height * verticality,
+            "tracking": tracking,
+            "yaw_tracking": yaw_tracking,
+            "single_support": single_support,
+            "tilt": -w.tilt * (ax * ax + ay * ay) / (GRAVITY * GRAVITY),
+            "action_rate": -w.action_rate_penalty * float(np.sum((action - self._prev_action) ** 2)),
+            "fall": -w.fall_penalty if fell else 0.0,
+        }
