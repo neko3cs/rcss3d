@@ -33,6 +33,8 @@ def agent_command(unum: int, team: str, pos: Iterable[float], rot: float | None 
     `rot` 省略時は `(agent (unum n) (team Left|Right) (pos x y z))`。
     実機（rcssserver3d 0.7.2）では `(rot deg)` は無視され、向きを指定できるのは
     `(move x y z deg)` 形式のみのため、`rot` 指定時はそちらを送る（deg は絶対角、反時計回りが正）。
+    `rot` はサーバー生の値で、`(move)` の deg は `field_yaw - 90°`（-90 で +x 向き、0 で +y 向き）。
+    フィールド向き（0° = +x）で扱う場合は `MonitorClient.set_agent` を使う。
     """
     if team not in TEAMS:
         raise ValueError(f"team must be one of {TEAMS}, got {team!r}")
