@@ -57,6 +57,11 @@ public enum SoccerState
 /// チェイサーなら回り込み・位置合わせ（F-16）→ キック（シュートまたは前方の空いた味方へのパス）、
 /// それ以外の役割ならフォーメーション位置へ移動してボールを向く（仕様 §3 の状態機械）。
 /// 味方がいない・自分の背番号が不明なら自分がチェイサーとなり 1 対 1 と同じに動く。
+/// プレイモード（<see cref="PlayModeRules"/>）に応じて反則を避ける（仕様 §1.11）: 相手のキックオフ・セットプレーでは GK を含む全員がボールから
+/// <see cref="SetPlayRules.OpponentRestartKeepOutRadius"/> の外に留まり、自チームの再開ではキッカー 1 人以外が
+/// <see cref="SetPlayRules.OwnRestartSupportDistance"/> 離れ、通常のプレーではチェイサーとサポーター 1 人以外が
+/// <see cref="SetPlayRules.CrowdingKeepOutRadius"/> の外に留まる。キックオフの局面では相手陣に入らず、キッカーは二度蹴りしない
+/// （<see cref="IsKickOffGuardActive"/>）。
 /// キックと起き上がりは中断不可で、<see cref="SkillExecutor"/> が完了まで継続する。首振りは <c>AgentRuntime</c> の <see cref="HeadSkill"/> 上書きに任せる。
 /// </summary>
 public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickIntent
@@ -212,10 +217,79 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
     /// <summary>直近のロール割り当て結果。割り当てていなければ <c>null</c>。</summary>
     public RoleAssignmentResult? LastAssignment { get; private set; }
 
+    /// <summary>直近の判定で使ったプレイモードの分類（<see cref="PlayModeRules.Classify"/>）。</summary>
+    public PlayModeInfo CurrentPlayMode { get; private set; }
+
+    /// <summary>
+    /// キックオフの二度蹴り防止が有効か。自チームのキックオフで自分がキックを選んだ時点から、次のいずれかで解除するまで自分をチェイサー候補から外す
+    /// （<see cref="UpdateKickOffGuard"/>）:
+    /// (a) プレイモードが自チームのキックオフ・<c>PlayOn</c> 以外になった、
+    /// (b) キック後 <see cref="KickOffMissRetrySeconds"/> 経っても自チームのキックオフのまま（サーバーがボールへの接触を認めておらず空振り）、
+    /// (c) <c>PlayOn</c> 中に他の選手（味方・相手）がボールから <see cref="KickOffTouchDistance"/> 以内に入った（他者が触れたとみなす）、
+    /// (d) キックから <see cref="KickOffDoubleTouchTimeoutSeconds"/> 経過した（1 対 1・味方なしでも固まらないための保険）。
+    /// </summary>
+    public bool IsKickOffGuardActive => _kickOffKickTime is not null;
+
+    /// <summary>キックオフの二度蹴り防止の最長時間（s）。</summary>
+    public const double KickOffDoubleTouchTimeoutSeconds = 6.0;
+
+    /// <summary>キックオフのキック後、この時間（s）経っても自チームのキックオフのままなら空振りとみなし二度蹴り防止を解除する。</summary>
+    public const double KickOffMissRetrySeconds = 2.0;
+
+    /// <summary>他の選手がボールからこの距離（m）以内に入ったらボールに触れたとみなし、二度蹴り防止を解除する。</summary>
+    public const double KickOffTouchDistance = 0.35;
+
+    /// <summary>キックオフのキッカーの目標・経路の x の上限（m、ハーフウェイライン）。</summary>
+    public const double KickOffKickerMaxX = 0.0;
+
+    /// <summary>自チームのキックオフでキックを選んだサーバー時刻（s）。二度蹴り防止が無効なら <c>null</c>。</summary>
+    private double? _kickOffKickTime;
+
     /// <summary>世界状態と身体状態から今サイクルのスキルを選ぶ。</summary>
     public ISkill SelectSkill(WorldModel world, BodyModel body)
     {
-        if (world.IsBeamable || world.PlayMode == "GameOver")
+        var mode = PlayModeRules.Classify(world.PlayMode, world.Side);
+        CurrentPlayMode = mode;
+        UpdateKickOffGuard(world, mode);
+        var skill = SelectSkillCore(world, body, mode);
+        if (ReferenceEquals(skill, Kick) && mode.Phase == PlayPhase.OwnKickOff && _kickOffKickTime is null)
+        {
+            _kickOffKickTime = world.ServerTime;
+        }
+        return skill;
+    }
+
+    /// <summary>
+    /// キックオフの二度蹴り防止（<see cref="IsKickOffGuardActive"/>）の解除条件を評価する。
+    /// </summary>
+    private void UpdateKickOffGuard(WorldModel world, PlayModeInfo mode)
+    {
+        if (_kickOffKickTime is not { } kickTime)
+        {
+            return;
+        }
+        var elapsed = world.ServerTime - kickTime;
+        var release = mode.Phase switch
+        {
+            PlayPhase.OwnKickOff => elapsed >= KickOffMissRetrySeconds,
+            PlayPhase.PlayOn => elapsed >= KickOffDoubleTouchTimeoutSeconds || IsBallTouchedByOther(world),
+            _ => true,
+        };
+        if (release || elapsed < 0.0)
+        {
+            _kickOffKickTime = null;
+        }
+    }
+
+    /// <summary>自分以外の選手（味方・相手）がボールから <see cref="KickOffTouchDistance"/> 以内にいるか。</summary>
+    private static bool IsBallTouchedByOther(WorldModel world) =>
+        world.BallPositionEstimate is { } ball
+        && world.OtherPlayers.Any(p => Vector2.Distance(p.Position2D, ball) <= KickOffTouchDistance);
+
+    /// <summary>プレイモードの分類を踏まえて今サイクルのスキルを選ぶ。</summary>
+    private ISkill SelectSkillCore(WorldModel world, BodyModel body, PlayModeInfo mode)
+    {
+        if (world.IsBeamable || mode.Phase == PlayPhase.GameOver)
         {
             return Enter(SoccerState.Waiting, Wave);
         }
@@ -243,39 +317,128 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
         if (selfUnum is not { } unum)
         {
             LastAssignment = null;
-            return Chase(world, ballEstimate, null);
+            if (mode.IsOpponentRestart)
+            {
+                return HoldOffForOpponentRestart(world, ballEstimate, TeamRole.Chaser, SetPlayRules.OpponentRestartMarkPosition(ballEstimate), mode);
+            }
+            if (IsKickOffGuardActive)
+            {
+                // 二度蹴り防止中は、ボールから密集回避の半径だけ離れて待つ。
+                var away = SetPlayRules.ProjectOutsideCircle(world.SelfPose.Position2D, ballEstimate, SetPlayRules.CrowdingKeepOutRadius, world.SelfPose.Position2D);
+                return MoveToPosition(world, ballEstimate, TeamRole.Supporter, away, SupportConstraints(world, ballEstimate, mode, keepOutBall: true));
+            }
+            return Chase(world, ballEstimate, null, mode);
         }
-        var assignment = RoleAssignment.Assign(CollectTeam(world, unum), ballEstimate, _tactics);
+        var ownGoalKick = mode.Phase == PlayPhase.OwnSetPlay && mode.Kind == SetPlayKind.GoalKick;
+        var assignment = RoleAssignment.Assign(
+            CollectTeam(world, unum),
+            ballEstimate,
+            _tactics,
+            excludeFromChase: IsKickOffGuardActive ? unum : null,
+            goalkeeperMayChase: ownGoalKick);
         LastAssignment = assignment;
         var role = assignment.For(unum)!.Value;
+        var isGoalkeeperUnum = unum == RoleAssignment.GoalkeeperUnum;
+
+        if (mode.IsOpponentRestart)
+        {
+            // 相手のキックオフ・セットプレー: 全員（GK・チェイサー役も）ボールから FreeKickDistance + 余裕の外に留まる。
+            var keepOut = new KeepOutCircle(ballEstimate, SetPlayRules.OpponentRestartKeepOutRadius);
+            if (role.Role == TeamRole.Goalkeeper || (role.Role == TeamRole.Chaser && isGoalkeeperUnum))
+            {
+                return Goalkeep(world, ballEstimate, keepOut, allowSave: false);
+            }
+            var target = role.Role == TeamRole.Chaser ? SetPlayRules.OpponentRestartMarkPosition(ballEstimate) : role.Target;
+            return HoldOffForOpponentRestart(world, ballEstimate, role.Role, target, mode);
+        }
+
         if (role.Role == TeamRole.Goalkeeper)
         {
-            return Goalkeep(world, ballEstimate);
+            // 通常のプレー中の GK はペナルティエリアで守るため密集回避の対象外。自チームの再開ではキッカーの邪魔をしない距離を保つ。
+            return mode.IsOwnRestart
+                ? Goalkeep(world, ballEstimate, new KeepOutCircle(ballEstimate, SetPlayRules.OwnRestartSupportDistance), allowSave: false)
+                : Goalkeep(world, ballEstimate);
         }
-        if (role.Role == TeamRole.Chaser && unum == RoleAssignment.GoalkeeperUnum && RoleAssignment.IsInOwnPenaltyArea(ballEstimate))
+        if (role.Role == TeamRole.Chaser)
         {
-            // エリア内へ飛び込んだ高速シュートはクリアより先にダイブ／ブロックで止め、ルーズボールだけをクリアする。
-            return SaveShot(world) ?? Chase(world, ballEstimate, unum, clearing: true);
+            if (isGoalkeeperUnum && (RoleAssignment.IsInOwnPenaltyArea(ballEstimate) || ownGoalKick))
+            {
+                // エリア内へ飛び込んだ高速シュートはクリアより先にダイブ／ブロックで止め、ルーズボールだけをクリアする。
+                // 自チームの再開（ゴールキックなど）はボールが止まっているのでそのままクリアに行く。
+                return (mode.IsOwnRestart ? null : SaveShot(world)) ?? Chase(world, ballEstimate, unum, mode, clearing: true);
+            }
+            return Chase(world, ballEstimate, unum, mode);
         }
-        return role.Role == TeamRole.Chaser
-            ? Chase(world, ballEstimate, unum)
-            : MoveToFormation(world, ballEstimate, role);
+
+        // 密集回避（MaxTouchGroupSize = 2）: 通常のプレーではチェイサーとサポーター 1 人以外、自チームの再開ではキッカー以外がボールから離れる。
+        // 二度蹴り防止中のキッカーはサポーターでもボールに寄らない。
+        var keepOutBall = mode.IsOwnRestart || IsKickOffGuardActive || assignment.SupporterUnum != unum;
+        return MoveToFormation(world, ballEstimate, role, SupportConstraints(world, ballEstimate, mode, keepOutBall));
     }
 
     /// <summary>
-    /// GK の行動: シュートを検知すれば正面ブロック・左右ダイブ・通過点への横歩きを選び（<see cref="SaveShot"/>）、
-    /// 検知しなければボールと自陣ゴール中央を結ぶ線上の待機位置（<see cref="GoalkeeperBehavior.ComputePosition"/>）へボールを向いたまま移動する。
+    /// チェイサー以外のフィールドプレーヤーの経路制約: 相手選手（チャージング回避）、<paramref name="keepOutBall"/> ならボール周りの禁止円
+    /// （自チームの再開は <see cref="SetPlayRules.OwnRestartSupportDistance"/>、それ以外は <see cref="SetPlayRules.CrowdingKeepOutRadius"/>）、
+    /// キックオフの局面なら自陣制限（<see cref="SetPlayRules.KickOffMaxX"/>）。
     /// </summary>
-    private ISkill Goalkeep(WorldModel world, Vector2 ballEstimate)
+    private static PathConstraints SupportConstraints(WorldModel world, Vector2 ball, PlayModeInfo mode, bool keepOutBall) => new()
     {
-        if (SaveShot(world) is { } save)
+        Opponents = OpponentPositions(world),
+        KeepOut = keepOutBall
+            ? new KeepOutCircle(ball, mode.IsOwnRestart ? SetPlayRules.OwnRestartSupportDistance : SetPlayRules.CrowdingKeepOutRadius)
+            : null,
+        MaxX = mode.IsKickOffPhase ? SetPlayRules.KickOffMaxX : null,
+    };
+
+    /// <summary>相手選手（チーム不明を含む）の位置。</summary>
+    private static List<Vector2> OpponentPositions(WorldModel world) => [.. world.Opponents.Select(p => p.Position2D)];
+
+    /// <summary>
+    /// 相手のキックオフ・セットプレー中のフィールドプレーヤーの行動: <paramref name="target"/> を禁止円（<see cref="SetPlayRules.OpponentRestartKeepOutRadius"/>）の外へ押し出し、
+    /// 禁止円を避ける経路で移動する。禁止円の内側にいれば真っ先に外へ退避する。キックオフなら自陣に留まる。
+    /// </summary>
+    private ISkill HoldOffForOpponentRestart(WorldModel world, Vector2 ball, TeamRole role, Vector2 target, PlayModeInfo mode)
+    {
+        var constraints = new PathConstraints
+        {
+            Opponents = OpponentPositions(world),
+            KeepOut = new KeepOutCircle(ball, SetPlayRules.OpponentRestartKeepOutRadius),
+            MaxX = mode.IsKickOffPhase ? SetPlayRules.KickOffMaxX : null,
+        };
+        return MoveToPosition(world, ball, role, target, constraints);
+    }
+
+    /// <summary>
+    /// GK の行動: <paramref name="allowSave"/> でシュートを検知すれば正面ブロック・左右ダイブ・通過点への横歩きを選び（<see cref="SaveShot"/>）、
+    /// 検知しなければボールと自陣ゴール中央を結ぶ線上の待機位置（<see cref="GoalkeeperBehavior.ComputePosition"/>）へボールを向いたまま移動する。
+    /// <paramref name="keepOut"/> があれば待機位置を禁止円の外へ押し出し、自機が円の内側にいるか経路が円を横切るなら経路計画で円を避ける。
+    /// </summary>
+    private ISkill Goalkeep(WorldModel world, Vector2 ballEstimate, KeepOutCircle? keepOut = null, bool allowSave = true)
+    {
+        if (allowSave && SaveShot(world) is { } save)
         {
             return save;
         }
 
         var self = world.SelfPose;
+        var position = self.Position2D;
+        var faceYaw = PathPlanner.DirectionDeg(position, ballEstimate);
         var target = GoalkeeperBehavior.ComputePosition(ballEstimate);
-        Walk.TargetCommand = GoalkeeperBehavior.ComputeStrafeWalk(self, target, PathPlanner.DirectionDeg(self.Position2D, ballEstimate));
+        if (keepOut is { } k)
+        {
+            target = SetPlayRules.ProjectOutsideCircle(target, k.Center, k.Radius, position);
+            if (Vector2.Distance(position, k.Center) < k.Radius
+                || PathPlanner.SegmentIntersectsCircle(position, target, k.Center, (float)k.Radius))
+            {
+                var walkAround = MoveToPosition(world, ballEstimate, TeamRole.Goalkeeper, target, new PathConstraints
+                {
+                    Opponents = OpponentPositions(world),
+                    KeepOut = k,
+                });
+                return walkAround;
+            }
+        }
+        Walk.TargetCommand = GoalkeeperBehavior.ComputeStrafeWalk(self, target, faceYaw);
         var walk = Enter(SoccerState.Positioning, Walk);
         CurrentTarget = target;
         CurrentRole = TeamRole.Goalkeeper;
@@ -337,7 +500,10 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
     /// チェイサーの行動: ボール（転がっていれば迎撃点）の後方へ回り込み、キック先（シュートまたはパス）へ向けて位置と向きが揃えばキックする。
     /// <paramref name="clearing"/> なら GK のクリアとして、キック先を <see cref="GoalkeeperBehavior.SelectClearTarget(WorldModel, Vector2, double)"/> の安全な前方にする。
     /// </summary>
-    private ISkill Chase(WorldModel world, Vector2 ballEstimate, int? selfUnum, bool clearing = false)
+    /// <remarks>
+    /// 経路は相手選手を広めに避け正面で減速する（チャージング回避）。自チームのキックオフでは相手陣へ入らないよう x ≤ <see cref="KickOffKickerMaxX"/> に留める。
+    /// </remarks>
+    private ISkill Chase(WorldModel world, Vector2 ballEstimate, int? selfUnum, PlayModeInfo mode, bool clearing = false)
     {
         var ball = world.IsBallFromTeam ? ballEstimate : InterceptPoint(world.SelfPose.Position2D, world.Ball, ballEstimate);
         var (kickTarget, passing) = clearing
@@ -353,7 +519,12 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
         }
 
         var obstacles = world.OtherPlayers.Select(p => p.Position2D).ToList();
-        var plan = _planner.PlanKickApproach(world.SelfPose, ball, kickTarget, kickYaw, KickBallOffset, obstacles, _behindBall);
+        var constraints = new PathConstraints
+        {
+            Opponents = OpponentPositions(world),
+            MaxX = mode.Phase == PlayPhase.OwnKickOff ? KickOffKickerMaxX : null,
+        };
+        var plan = _planner.PlanKickApproach(world.SelfPose, ball, kickTarget, kickYaw, KickBallOffset, obstacles, _behindBall, constraints);
         _behindBall = plan.IsBehindBall;
         Walk.TargetCommand = plan.Path.Command;
         var walk = Enter(SoccerState.Approaching, Walk);
@@ -365,22 +536,33 @@ public sealed class SoccerDecisionMaker : IDecisionMaker, IPathDebugInfo, IKickI
 
     /// <summary>
     /// チェイサー以外の行動: 割り当てられたフォーメーション位置へ障害物（他選手とボール）を避けて移動し、近づいたらボールの方を向く。
-    /// 到着してボールを向いていれば足踏みを止める。
+    /// 到着してボールを向いていれば足踏みを止める。<paramref name="constraints"/> の禁止円・自陣制限で目標を補正する。
     /// </summary>
-    private ISkill MoveToFormation(WorldModel world, Vector2 ball, AssignedRole role)
+    private ISkill MoveToFormation(WorldModel world, Vector2 ball, AssignedRole role, PathConstraints constraints) =>
+        MoveToPosition(world, ball, role.Role, role.Target, constraints);
+
+    /// <summary>
+    /// <paramref name="target"/>（<paramref name="constraints"/> で禁止円の外・自陣へ補正したもの）へ障害物（他選手とボール）を避けて移動し、
+    /// 近づいたらボールの方を向く。到着してボールを向き、禁止円の外（中心から半径以上）にいれば足踏みを止める。
+    /// 禁止円の内側では到着とみなさず、自己位置の誤差で <c>FreeKickDistance</c> を割らないよう半径の外へ出るまで退避を続ける。
+    /// </summary>
+    private ISkill MoveToPosition(WorldModel world, Vector2 ball, TeamRole role, Vector2 target, PathConstraints constraints)
     {
         var self = world.SelfPose;
-        var faceYaw = PathPlanner.DirectionDeg(self.Position2D, ball);
+        var position = self.Position2D;
+        var faceYaw = PathPlanner.DirectionDeg(position, ball);
         List<Vector2> obstacles = [.. world.OtherPlayers.Select(p => p.Position2D), ball];
-        var plan = _planner.Plan(self, role.Target, faceYaw, obstacles);
-        var arrived = Vector2.Distance(self.Position2D, role.Target) <= ArrivalTolerance
+        var plan = _planner.Plan(self, target, faceYaw, obstacles, constraints);
+        var outsideKeepOut = constraints.KeepOut is not { } k || Vector2.Distance(position, k.Center) >= k.Radius;
+        var arrived = outsideKeepOut
+            && Vector2.Distance(position, plan.Target) <= ArrivalTolerance
             && Math.Abs(Pose3D.NormalizeDeg(faceYaw - self.YawDeg)) <= FacingToleranceDeg;
         Walk.TargetCommand = arrived ? WalkCommand.Stop : plan.Command;
         var walk = Enter(SoccerState.Positioning, Walk);
-        CurrentTarget = role.Target;
+        CurrentTarget = plan.Target;
         CurrentWaypoint = plan.Waypoint;
-        CurrentRole = role.Role;
-        FormationTarget = role.Target;
+        CurrentRole = role;
+        FormationTarget = plan.Target;
         return walk;
     }
 
