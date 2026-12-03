@@ -118,11 +118,32 @@ make agent AGENT_ARGS="--soccer --walk-onnx runs/rl/ppo/walk_policy.onnx"   # .N
 行動は `目標角 = 中立姿勢 + 倍率 × 行動`（脚は起き上がりの中間姿勢、腕は歩行の構えが中立。±1 は首 20°・その他 30°）を可動範囲でクランプし、P 制御（ゲイン 0.4、速度上限 6 rad/s）で関節速度へ変換する。ボール相対位置は含めず、歩行センサーと速度指令に絞っている。
 
 - **JointSymmetry**: 5 関節（`rlj2`/`rlj6`/`raj2`/`laj3`/`laj4`）の符号反転は通信境界だけで行う。.NET は `Communication/JointSymmetry.cs`、Python は `rl/agent_client.py`。`spec`・`env`・`symmetry`・`OnnxWalkSkill` は論理座標のみを扱う。
-- **左右ミラー**: 論理座標では左右同名の関節は同じ値で鏡像姿勢になる（`Kinematics` の FK テストで確認）。例外は首ヨー `hj1`（符号反転）。センサーは x = 右 の鏡映（ジャイロ `(gx, -gy, -gz)`、加速度・足の点/力 `(-x, y, z)`、速度指令は sideways・turn を反転）。足のローカル座標系が胴体と同じ向きである前提は、実機学習で要確認。
+- **左右ミラー**: 論理座標では左右同名の関節は同じ値で鏡像姿勢になる（`Kinematics` の FK テストで確認）。例外は首ヨー `hj1`（符号反転）。センサーは x = 右 の鏡映（ジャイロ `(gx, -gy, -gz)`、加速度・足の点/力 `(-x, y, z)`、速度指令は sideways・turn を反転）。足のローカル座標系が胴体と同じ向き（x = 右）であることは実サーバー（`rcssserver3d`）で確認済み: 左右反転した姿勢の組（股・足首ロール ±8°）で、左右の足の `c.x`・`f.x` は常に同符号で、姿勢を反転すると両足とも符号が反転し、`mirror_observation` の予測と一致した（`c` は 0.01 m 刻みで量子化される）。
 
 ### 5.3 テスト用フィクスチャ
 
 `src/agents/Rcss3d.Agent.Tests/Fixtures/*.onnx`（各数 KB）は `make rl-fixtures` で再生成する（乱数重みの極小モデル、常に 0.5 / NaN を返すモデル、出力次元が契約違反のモデル）。
+
+### 5.4 学習済み方策プリセット（`presets/rl/walk_policy.onnx`、type 0）
+
+```bash
+make agent AGENT_ARGS="--walk-onnx presets/rl/walk_policy.onnx --walk 1 0 0"
+```
+
+- 学習条件: `make rl-train RL_ARGS="--total-timesteps 122880 --export-onnx"`（60 更新、対称性重み 1.0、CPU 約 160 fps、約 12.8 分）。`ep_rew_mean` は `-1.2 → +5.26`、`symmetry_loss` 約 `0.0057`。モデルは約 35 KB の MLP。
+- 読み込み・契約・範囲・推論時間は Python（`src/tools/rl/tests/test_rl_preset.py`）と .NET（`OnnxWalkPresetTests`）でテストしている。.NET の推論は 1 サイクル平均約 `0.02 ms`（p99 約 `0.08 ms`）で、20 ms 予算に対して十分小さい。
+
+実サーバーでの .NET 評価（15 秒エピソード、`score_walk`、type 0）:
+
+| 条件 | 直立時間 | 前進 | 最大横ずれ | 転倒 |
+| --- | --- | --- | --- | --- |
+| ONNX 歩行 `--walk 1 0 0`（3 回） | `1.0–1.1 s` | `0.33–0.44 m` | `0.05–0.18 m` | 3/3 |
+| ONNX 直立 `--walk 0 0 0`（1 回） | `3.0 s` | `0.41 m` | `0.19 m` | 1/1 |
+| 参考: CMA-ES 歩行プリセット（1 回） | `15 s` | `4.18 m` | `0.09 m` | 0/1 |
+
+- **現時点では歩行スキルとして実用にならない**。前方へ倒れ込んで速度報酬を稼ぐ方策に収束しており、Python の学習環境で同じ ONNX を評価しても 0.3–0.6 秒で転倒する。このため .NET 統合の不具合ではなく、方策そのもの（報酬設計と学習量）の問題である。
+- 試合や歩行には引き続き CMA-ES プリセット（§4.1）を使う。このプリセットは、PPO → ONNX → .NET 推論のパイプラインが実モデルで通ることを確認する基準として残している。
+- 改善の方向: 転倒ペナルティ・生存報酬・姿勢報酬の比重を上げて倒れ込みを割に合わなくする報酬の見直し、学習ステップ数の増加（数百万ステップ規模）。
 
 ---
 

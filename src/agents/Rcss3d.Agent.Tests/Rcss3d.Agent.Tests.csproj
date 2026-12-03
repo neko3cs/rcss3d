@@ -19,6 +19,8 @@
     <None Include="..\..\tools\rl\contract.json" Link="Fixtures\contract.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- CMA-ES で学習した type 0 向けプリセット（presets/cmaes/）。読み込み・検証テスト用。 -->
     <None Include="..\..\..\presets\cmaes\*.json" Link="Fixtures\presets\cmaes\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- PPO で学習した歩行方策プリセット（presets/rl/）。読み込み・推論テスト用。 -->
+    <None Include="..\..\..\presets\rl\*.onnx" Link="Fixtures\presets\rl\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
