@@ -566,7 +566,8 @@ public static class SetPlayDecisionTests
         public void 通常のプレーのキックでは有効にならない()
         {
             var body = UprightBodyWithHead();
-            var situation = AtKickPosition(10, "left", Vector2.Zero);
+            // 正面に相手が迫りドリブルの進路が無いので、通常のプレーでも前方へ蹴り出す。
+            var situation = AtKickPosition(10, "left", Vector2.Zero) with { Opponents = [new Vector2(0.9f, 0f)] };
             var decision = new SoccerDecisionMaker(RobotType.Nao(), unum: 10);
 
             decision.SelectSkill(Scene(body, situation, "PlayOn", Vector2.Zero), body).ShouldBeSameAs(decision.Kick);
