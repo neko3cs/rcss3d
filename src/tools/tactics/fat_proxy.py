@@ -152,10 +152,9 @@ class FatProxyBridge:
         with self._state_lock:
             for a in agents:
                 prev = self._poses.get((a.team, a.unum))
-                # MonitorTracker の yaw_deg は NAO 胴体ローカル +x（右）の向きなので、正面（+y）基準へ +90° 補正する
-                field_yaw = _normalize_deg(a.yaw_deg + 90.0)
+                # MonitorTracker の yaw_deg は NAO 胴体の正面（ローカル +y）基準でフィールド向きと一致する
                 self._poses[(a.team, a.unum)] = _AgentPose(
-                    tuple(a.pos), field_yaw, prev.last_kick_time if prev else -math.inf
+                    tuple(a.pos), a.yaw_deg, prev.last_kick_time if prev else -math.inf
                 )
             if ball is not None:
                 self._ball = tuple(ball)
@@ -295,9 +294,9 @@ class FatProxyBridge:
             nx, ny, nz, nyaw = compute_dash_pose(*pose.pos, pose.yaw_deg, dash)
             pose.pos, pose.yaw_deg = (nx, ny, nz), nyaw  # 次のモニター更新までは自分の計算結果を起点にする
         side, unum = identity
-        # rcssserver3d の (move x y z rot) は MonitorTracker.yaw_deg と同じ胴体 +x 基準（field_yaw - 90°）
+        # MonitorClient.set_agent はフィールド向き（0° = +x、MonitorTracker.yaw_deg と同じ）を受け取り (move) へ変換する
         with self.send_lock:
-            self.monitor.set_agent(unum, side, (nx, ny, nz), _normalize_deg(nyaw - 90.0))
+            self.monitor.set_agent(unum, side, (nx, ny, nz), nyaw)
 
     def _apply_kick(self, identity: tuple[str, int], kick: ProxyKick) -> None:
         with self._state_lock:

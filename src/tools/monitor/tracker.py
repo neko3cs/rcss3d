@@ -211,7 +211,9 @@ class MonitorTracker:
                 continue
             # [胴体 TRF, メッシュ補正 TRF, StaticMesh] の並びなので、胴体 TRF の姿勢を選手姿勢とする
             pose = path[max(len(path) - 3, 0)][1]
-            yaw = math.degrees(math.atan2(pose[1], pose[0]))
+            # SimSpark NAO 胴体はローカル +Y が正面・+X が右。SLT は行ベクトル 4x4 なので
+            # 行 1 (pose[4], pose[5]) が正面方向。yaw は set_agent(rot=...) と同じ 0°=+X・反時計回り正
+            yaw = math.degrees(math.atan2(pose[5], pose[4]))
             found[(team, unum)] = AgentState(
                 team, unum, (world[12], world[13], world[14]), yaw, type_
             )
