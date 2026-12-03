@@ -17,6 +17,8 @@
     <!-- ONNX 歩行スキルのテスト用フィクスチャ（make rl-fixtures で再生成）と、Python 側と共有する観測・行動の契約 JSON。 -->
     <None Include="Fixtures\*.onnx" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\rl\contract.json" Link="Fixtures\contract.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- CMA-ES で学習した type 0 向けプリセット（presets/cmaes/）。読み込み・検証テスト用。 -->
+    <None Include="..\..\..\presets\cmaes\*.json" Link="Fixtures\presets\cmaes\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
