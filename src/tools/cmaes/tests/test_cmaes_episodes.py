@@ -59,10 +59,10 @@ class FakeClient:
     def poll(self, timeout=None):
         if self.i >= len(self.script):
             raise TimeoutError("no more messages")
-        t, pos, ball = self.script[self.i]
+        t, pos, ball, *rest = self.script[self.i]
         self.i += 1
         self.tracker.time = t
-        self.tracker._agents = [AgentState("Left", 2, pos, 0.0)] if self.present else []
+        self.tracker._agents = [AgentState("Left", 2, pos, rest[0] if rest else 0.0)] if self.present else []
         self.tracker.ball = ball
         return self.tracker
 
@@ -91,8 +91,8 @@ def make_runner(client, procs, **kw):
     return MonitorEpisodeRunner(agent_command=["dotnet", "Rcss3d.Agent.dll"], spawn=spawn, client_factory=lambda: client, **kw)
 
 
-def script(zs, dt=0.5, t0=100.0):
-    return [(t0 + i * dt, (-3.0 + 0.2 * i, 0.0, z), None) for i, z in enumerate(zs)]
+def script(zs, dt=0.5, t0=100.0, x0=-3.0):
+    return [(t0 + i * dt, (x0 + 0.2 * i, 0.0, z), None) for i, z in enumerate(zs)]
 
 
 def test_walk_episode_resets_positions_records_relative_time_and_stops_agent():
@@ -130,7 +130,7 @@ def test_end_to_end_with_evaluator_scores_fall_lower_than_stable_walk():
 
 
 def test_server_stall_returns_partial_trace_instead_of_raising():
-    client = FakeClient(script([0.38, 0.38]))
+    client = FakeClient(script([0.38, 0.38], x0=-0.6))
     trace = make_runner(client, []).run("kick", {}, walk_should_stop, episode_sec=10.0)
     assert len(trace.samples) == 2
 
@@ -144,7 +144,7 @@ def test_params_file_contains_only_given_keys_and_is_removed_after_episode():
         seen["path"] = path
         return FakeProc()
 
-    runner = MonitorEpisodeRunner(spawn=spawn, client_factory=lambda: FakeClient(script([0.38, 0.38])))
+    runner = MonitorEpisodeRunner(spawn=spawn, client_factory=lambda: FakeClient(script([0.38, 0.38], x0=-0.6)))
     runner.run("kick", {"gain": 0.6}, walk_should_stop, episode_sec=1.0)
 
     assert '"gain": 0.6' in seen["text"] and "leanTime" not in seen["text"]
@@ -158,3 +158,42 @@ def test_build_command_per_task_and_robot_type():
     assert getup[getup.index("--fall-test") + 1] == "front"
     assert getup[getup.index("--type") + 1] == "4" and getup[getup.index("--port") + 1] == "3101"
     assert "--soccer" in r.build_command("kick", Path("k.json"))
+
+
+def test_stale_pre_placement_frames_are_skipped_and_t0_starts_at_placed_frame():
+    stale = [
+        (99.0, (-15.0, 0.0, 0.38), None),  # 配置前のスポーン位置
+        (99.5, (-3.0, 0.0, 0.38), None, 90.0),  # 位置は合うが向きが未反映
+        (99.7, (-3.0, 0.0, 0.38), (0.0, 0.0, 0.042)),  # ボールが未反映
+    ]
+    placed = [(100.0 + i * 0.5, (-3.0 + 0.2 * i, 0.0, 0.38), (3.0, 3.0, 0.042), 3.0) for i in range(8)]
+    client = FakeClient(stale + placed)
+
+    trace = make_runner(client, []).run("walk", {}, walk_should_stop, episode_sec=2.0)
+
+    assert trace.samples[0].t == 0.0
+    assert trace.samples[0].agent == (-3.0, 0.0, 0.38) and trace.samples[0].ball == (3.0, 3.0, 0.042)
+    assert all(abs(s.agent[0] + 15.0) > 1.0 and s.yaw_deg == 3.0 for s in trace.samples)
+    assert trace.samples[-1].t == pytest.approx(2.0)  # episode_sec は配置反映時刻から測る
+    assert len(trace.samples) == 5
+
+
+def test_placement_yaw_check_wraps_around_180():
+    client = FakeClient([(100.0 + i * 0.5, (-3.0, 0.0, 0.38), None, 355.0) for i in range(3)])
+    trace = make_runner(client, []).run("walk", {}, walk_should_stop, episode_sec=10.0)
+    assert len(trace.samples) == 3
+
+
+def test_stall_before_placement_returns_empty_trace():
+    client = FakeClient(script([0.38] * 3, x0=-15.0))
+    trace = make_runner(client, []).run("walk", {}, walk_should_stop, episode_sec=10.0)
+    assert trace.samples == ()
+
+
+def test_placement_wait_is_bounded_even_if_frames_keep_arriving(monkeypatch):
+    clock = iter(range(0, 1000, 10))
+    monkeypatch.setattr("cmaes.episodes.time.monotonic", lambda: float(next(clock)))
+    client = FakeClient(script([0.38] * 50, x0=-15.0))
+    trace = make_runner(client, [], connect_timeout=15.0).run("walk", {}, walk_should_stop, episode_sec=10.0)
+    assert trace.samples == ()
+    assert client.i < 5  # 期限切れで打ち切り、残りのフレームを消費しない
