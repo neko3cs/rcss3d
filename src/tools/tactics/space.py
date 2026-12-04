@@ -1,6 +1,6 @@
-"""戦術パラメータ探索空間（.NET `TacticsParameters` の 16 係数と一致）。
+"""戦術パラメータ探索空間（.NET `TacticsParameters` の 18 係数と一致）。
 
-キー・既定値・範囲は `src/agents/Rcss3d.Agent/Decision/TacticsParameters.cs` と同一。探索は [0, 1]^16 で行い、
+キー・既定値・範囲は `src/agents/Rcss3d.Agent/Decision/TacticsParameters.cs` と同一。探索は [0, 1]^18 で行い、
 評価時に実値へ戻す。`decode` は `passMinDistance < passMaxDistance`（.NET 側のクロス検証）を必ず満たすよう補正する。
 """
 
@@ -121,6 +121,8 @@ TACTICS_SPACE = TacticsParameterSpace(
             ("passMinDistance", 1.5, 0.5, 5.0),
             ("passMaxDistance", 8.0, 3.0, 15.0),
             ("passMinAdvance", 1.0, -2.0, 5.0),
+            ("shootMaxDistance", 8.0, 2.0, 20.0),
+            ("dribbleLookAhead", 2.0, 0.5, 6.0),
         ]
     )
 )

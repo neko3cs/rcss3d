@@ -13,11 +13,12 @@ EXPECTED = {
     "fallenPenalty": (3.0, 0.0, 10.0), "laneBlockRadius": (0.8, 0.2, 2.5),
     "shotBlockCheckDistance": (4.0, 1.0, 12.0), "passMinDistance": (1.5, 0.5, 5.0),
     "passMaxDistance": (8.0, 3.0, 15.0), "passMinAdvance": (1.0, -2.0, 5.0),
+    "shootMaxDistance": (8.0, 2.0, 20.0), "dribbleLookAhead": (2.0, 0.5, 6.0),
 }
 
 
 def test_keys_defaults_bounds():
-    assert S.dim == 16
+    assert S.dim == 18
     assert S.names == list(EXPECTED)
     for p in S.params:
         assert (p.default, p.low, p.high) == EXPECTED[p.name]
@@ -31,8 +32,8 @@ def test_encode_decode_roundtrip():
 
 
 def test_decode_clamps():
-    low = S.decode([-5.0] * 16)
-    high = S.decode([9.0] * 16)
+    low = S.decode([-5.0] * S.dim)
+    high = S.decode([9.0] * S.dim)
     assert low["defenderBaseXOffset"] == -3.0 and high["defenderBaseXOffset"] == 3.0
     assert high["passMaxDistance"] == 15.0
 
@@ -71,10 +72,12 @@ def test_json_roundtrip(tmp_path):
 def test_initial_unit(tmp_path):
     assert S.initial_unit("default", 1) == S.encode(S.defaults())
     a, b = S.initial_unit("random", 3), S.initial_unit("random", 3)
-    assert a == b and a != S.initial_unit("random", 4) and len(a) == 16
+    assert a == b and a != S.initial_unit("random", 4) and len(a) == S.dim
     path = tmp_path / "i.json"
     path.write_text(json.dumps({"fallenPenalty": 10.0}))
     unit = S.initial_unit("random", 1, path)
     assert unit[S.names.index("fallenPenalty")] == 1.0
+    assert S.decode(unit)["shootMaxDistance"] == pytest.approx(8.0)
+    assert S.decode(unit)["dribbleLookAhead"] == pytest.approx(2.0)
     with pytest.raises(ValueError):
         S.initial_unit("bogus", 1)

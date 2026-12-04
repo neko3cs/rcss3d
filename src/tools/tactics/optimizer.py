@@ -229,9 +229,11 @@ def compare_tactics(
         m = _play(runner, left_params, right_params, swapped)
         results.append(m)
         per_match.append({"match": i, "swapped": swapped, "score_for": m.left_score, "score_against": m.right_score,
-                          "attack_ratio": m.attack_ratio, "fitness": evaluate_match(m, weights)})
+                          "attack_ratio": m.attack_ratio, "fitness": evaluate_match(m, weights),
+                          "elapsed_sim_time": m.elapsed_sim_time, "samples": m.samples})
         log(f"[match {i}{' swapped' if swapped else ''}] {m.left_score}-{m.right_score} "
-            f"attack={m.attack_ratio:.2f} fitness={per_match[-1]['fitness']:.3f}")
+            f"attack={m.attack_ratio:.2f} fitness={per_match[-1]['fitness']:.3f} "
+            f"sim={m.elapsed_sim_time:.2f}s samples={m.samples}")
     summary = aggregate_metrics(results, weights)
     summary["per_match"] = per_match
     return summary

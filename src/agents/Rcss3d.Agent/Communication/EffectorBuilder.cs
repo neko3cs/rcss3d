@@ -104,11 +104,11 @@ public sealed class EffectorBuilder
         return result;
     }
 
-    /// <summary>ロボットモデル読み込みの <c>scene</c> 指令を作る（<c>null</c> なら標準 <c>nao.rsg</c>、それ以外は異種タイプ）。</summary>
+    /// <summary>ロボットモデル読み込みの <c>scene</c> 指令に同期通知を付ける（<c>null</c> なら標準 <c>nao.rsg</c>、それ以外は異種タイプ）。</summary>
     public static string Scene(int? robotType) => robotType is { } type
-        ? $"(scene rsg/agent/nao/nao_hetero.rsg {type})"
-        : "(scene rsg/agent/nao/nao.rsg)";
+        ? $"(scene rsg/agent/nao/nao_hetero.rsg {type})(syn)"
+        : "(scene rsg/agent/nao/nao.rsg)(syn)";
 
-    /// <summary>背番号とチーム名を登録する <c>init</c> 指令を作る。</summary>
-    public static string Init(int unum, string teamName) => $"(init (unum {unum})(teamname {teamName}))";
+    /// <summary>背番号とチーム名を登録する <c>init</c> 指令に同期通知を付ける。</summary>
+    public static string Init(int unum, string teamName) => $"(init (unum {unum})(teamname {teamName}))(syn)";
 }
