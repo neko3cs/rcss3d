@@ -69,16 +69,11 @@ foreach ($task in 'walk', 'kick', 'getup') {
 \endgroup
 
 \subsection{候補を固定して再評価する場合}
-既定値と候補を各3回、上限15\,sで評価し、試行単位で結果を出力する。
-引数を\code{walk}または\code{kick}にすると公開済みプリセットを使う。
-起き上がりには同梱した\code{data/getup\_candidate\_type0.json}を使う。
-これは探索ログに保存された最良候補であり、配布用プリセットへの採用は見送った。
-\begingroup\footnotesize
-\begin{verbatim}
-$tool = 'thesis/cmaes-report/replay_single.py'
-uv run --locked --project src/tools python $tool getup
-\end{verbatim}
-\endgroup
+再評価の条件は、既定値と候補を各3回、1試行の上限15\,sで比較する。
+歩行とキックには\code{presets/cmaes/}の公開プリセットを用いる。
+起き上がりの最良候補は同梱の\code{data/getup\_candidate\_type0.json}に収録した。
+初期配置と動作の実行は\code{src/tools/cmaes/episodes.py}、
+評価関数は\code{src/tools/cmaes/evaluators.py}を参照されたい。
 
 \subsection{3対3の対戦}
 表\ref{tab:matches}で判明している条件を明示した実行例を示す。
