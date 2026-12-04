@@ -1,0 +1,50 @@
+\documentclass[report,lualatex,a4paper,11pt,oneside,openany]{jlreq}
+\usepackage[top=27mm,bottom=26mm,left=27mm,right=27mm]{geometry}
+\usepackage{amsmath,amssymb,booktabs,tabularx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={CMA-ESによるRCSS3Dエージェントの動作パラメータ最適化}}
+\newcommand{\code}[1]{\texttt{#1}}
+\begin{document}
+\raggedbottom
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+  \centering
+  \vspace*{0.24\textheight}
+  {\large 技術レポート\par}
+  \vspace{2.8em}
+  {\LARGE\bfseries CMA-ESによるRCSS3Dエージェントの\\[0.5em]動作パラメータ最適化\par}
+  \vspace{1.5em}
+  {\large 歩行・キック・起き上がりの設計と評価\par}
+  \vfill
+  {\large 2026年12月\par}
+  \vspace{2em}
+\end{titlepage}
+\pagenumbering{roman}
+\hypersetup{pageanchor=true}
+\chapter*{概要}
+RoboCup Soccer Simulation 3D（RCSS3D）で動作するヒューマノイドエージェントを対象に、
+共分散行列適応進化戦略（CMA-ES）で歩行・キック・起き上がりの動作パラメータを探索した。
+既存の動作制御に候補を外部JSONで与え、サーバーのモニター接続から取得した選手とボールの
+時系列をタスク別に評価した。起き上がりでは、復帰後の直立維持を安定性の判定に用いた。
+
+ロボットtype 0の再評価で、歩行の平均スコアは1.548から3.983に、
+キックは0.444から0.501に向上した。起き上がりの安定成功は両条件とも3回中1回で、
+歩行とキックの候補をプリセットに採用した。3対3の4試合はすべて0対0で、
+ボールの敵陣滞在率はプリセット側50.4\%、既定値側30.8\%だった。
+本報告では探索中の最高値、採用判断に用いた再評価、試合指標をそれぞれの条件とともに示す。
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+\input{chapters/01-introduction}
+\input{chapters/02-background}
+\input{chapters/03-method}
+\input{chapters/04-evaluation}
+\input{chapters/05-conclusion}
+\input{appendix}
+\clearpage
+\phantomsection
+\addcontentsline{toc}{chapter}{参考文献}
+\input{references}
+\end{document}

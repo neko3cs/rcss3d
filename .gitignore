@@ -27,7 +27,8 @@ __pycache__/
 *.dylib
 *.a
 
-# LaTeX (for notes/)
+# LaTeX (for thesis/)
+/thesis/*/build/
 *.aux
 *.bbl
 *.blg
@@ -41,3 +42,6 @@ __pycache__/
 *.synctex.gz
 *.toc
 *.vrb
+
+# Private reference material
+/univ_thesis/

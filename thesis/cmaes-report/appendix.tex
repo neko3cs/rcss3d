@@ -1,0 +1,101 @@
+\appendix
+\chapter{追試の手順}
+\label{app:replay}
+\section{単体評価の初期条件}
+表\ref{tab:scenarios}は単体評価ランナーが指定する初期条件である。
+座標の単位はm、選手の向きは全タスク$0^\circ$（フィールドの$+X$方向）である。
+選手の胴体高は配置時0.40\,m、ボールの高さは0.042\,mとする。
+各試行は\code{PlayOn}で開始し、第3章の配置確認を通過したフレームから計測する。
+係数ごとの既定値と上下限は\code{src/tools/cmaes/space.py}にある。
+
+\begin{table}[!htbp]
+  \centering
+  \caption{単体評価のタスクと初期位置}
+  \label{tab:scenarios}
+  \begin{tabular}{@{}llrr@{}}
+    \toprule
+    タスク & 起動引数 & 選手$(x,y)$ & ボール$(x,y)$ \\
+    \midrule
+    歩行 & \code{--walk 1 0 0} & $(-3,0)$ & $(3,3)$ \\
+    キック & \code{--soccer} & $(-0.6,0)$ & $(0,0)$ \\
+    起き上がり & \code{--fall-test front} & $(-3,0)$ & $(3,3)$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{試合指標の定義}
+各指標はモニターの観測フレームから計算する。左右を入れ替えた試合も、プリセット適用側の
+攻撃方向を正として集計する。
+\begin{description}
+  \item[敵陣滞在率] \code{PlayOn}中に有限なボールの$x$座標を観測したフレームを分母とし、
+    ボールが相手側の半面にあるフレームの割合を求める。中央線上は分母にだけ含める。
+    表\ref{tab:matches}は試合ごとの比率の算術平均である。
+  \item[平均ボール位置] 同じフレームの$x$座標の平均を試合ごとに求め、試合間で平均する。
+  \item[転倒] \code{PlayOn}中、選手の胴体高が0.22\,m以下の状態を3観測フレーム連続で
+    検出した時点で1回を数える。直立復帰までは同じ転倒を重複計上しない。
+  \item[強制移動] \code{PlayOn}遷移直後の0.5\,sを除き、前回の観測から水平位置が
+    1.5\,m以上飛んだ場合を1回と数える。転倒・強制移動の値は各チームの1試合当たり平均である。
+\end{description}
+
+\clearpage
+\section{再実行コマンド}
+以下はリポジトリのルートでPowerShellを使う例である。
+エージェントをビルドし、別ターミナルで高速評価サーバーを起動する。
+実験当時のエージェントのコミットとDockerイメージのダイジェストは確認できなかった。
+追試では実際に使用したコミットとダイジェストを記録する。
+
+\begingroup\footnotesize
+\begin{verbatim}
+dotnet build src/agents/Rcss3d.Agents.slnx -c Debug
+wsl docker compose -f src/server/compose.yaml -f src/server/compose.fast.yaml up
+\end{verbatim}
+\endgroup
+
+\subsection{探索をやり直す場合}
+個体数11と停滞6世代は探索ログから復元した設定である。
+下記では初期点を既定値、乱数シードを1、初期ステップ幅を0.3、世代上限を30、
+試行上限を15\,sとする。これらは追試例の選択値で、探索当時の実行引数は確認できていない。
+\begingroup\footnotesize
+\begin{verbatim}
+$tool = 'src/tools/cmaes/run_cmaes.py'
+$opts = '--type', '0', '--popsize', '11', '--stagnation-gens', '6',
+  '--init-mode', 'default', '--seed', '1', '--sigma0', '0.3',
+  '--generations', '30', '--restarts', '0', '--episode-sec', '15'
+foreach ($task in 'walk', 'kick', 'getup') {
+  uv run --locked --project src/tools --group cmaes python $tool --task $task `
+    @opts --output-dir "runs/cmaes/replay_$task"
+}
+\end{verbatim}
+\endgroup
+
+\subsection{候補を固定して再評価する場合}
+再評価の条件は、既定値と候補を各3回、1試行の上限15\,sで比較する。
+歩行とキックには\code{presets/cmaes/}の公開プリセットを用いる。
+起き上がりの最良候補は同梱の\code{data/getup\_candidate\_type0.json}に収録した。
+初期配置と動作の実行は\code{src/tools/cmaes/episodes.py}、
+評価関数は\code{src/tools/cmaes/evaluators.py}を参照されたい。
+
+\subsection{3対3の対戦}
+単体評価から続けて実行する場合は、サーバー側に登録されたチーム名を消すため、
+起動したターミナルで\code{Ctrl+C}を押してサーバーを停止する。
+同じターミナルで次のコマンドを実行し、コンテナを作り直して起動しておく。
+\begingroup\footnotesize
+\begin{verbatim}
+wsl docker compose -f src/server/compose.yaml `
+  -f src/server/compose.fast.yaml up --force-recreate
+\end{verbatim}
+\endgroup
+
+表\ref{tab:matches}で判明している条件を明示した実行例を示す。
+試合時間はランナーが制御し、前後半それぞれ45\,sとする。
+\begingroup\footnotesize
+\begin{verbatim}
+$tool = 'src/tools/benchmark/run_benchmark.py'
+$walk = 'presets/cmaes/walk_type0.json'
+$kick = 'presets/cmaes/kick_type0.json'
+uv run --locked --project src/tools python $tool --left-name CMAES_WalkKick `
+  --right-name Baseline --left-args "--walk-params $walk --kick-params $kick" `
+  --matches 4 --players 3 --halves 2 --half-duration 45 --swap-sides `
+  --out-dir runs/benchmark/cmaes_replay
+\end{verbatim}
+\endgroup

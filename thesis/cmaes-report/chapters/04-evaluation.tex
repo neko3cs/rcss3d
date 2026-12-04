@@ -1,0 +1,104 @@
+\chapter{実験および評価}
+\enlargethispage{\baselineskip}
+\section{実験条件}
+CMA-ESの実験は表\ref{tab:settings}に示す端末で実施した。ソフトウェアのバージョンは
+2026年12月4日に同端末で確認した値である。保存されたログから初期点と本番の初期ステップ幅は
+特定できない。表の0.3はCLIの既定値を示す。初期条件と追試のコマンドは付録\ref{app:replay}に示す。
+
+\begin{table}[!htbp]
+  \centering
+  \small
+  \caption{評価環境とCMA-ESの設定}
+  \label{tab:settings}
+  \begin{tabularx}{\linewidth}{@{}lX@{}}
+    \toprule
+    項目 & 条件 \\
+    \midrule
+    ホスト & Windows 11 Enterprise、AMD Ryzen AI 9 HX 370（12コア／24スレッド）、メモリー31.1\,GiB \\
+    シミュレータ & \code{rcssserver3d}、NAOモデルのtype 0 \\
+    サーバー & WSL 2（Fedora Linux 43）のDocker、Linux x86-64コンテナ。同期、非リアルタイム、制御周期20\,ms \\
+    実行環境 & Windows側で.NET SDK 11.0.100、uv 0.13.12、Python 3.10.11、\code{pycma} 4.6.0 \\
+    探索空間 & 歩行11次元、キック13次元、起き上がり13次元 \\
+    探索ログから復元した条件 & 個体数11、各タスク1ラン、6世代更新なしで停滞終了 \\
+    初期ステップ幅 & 0.3（CLI既定値、正規化空間） \\
+    単体再評価 & 各条件3回、1試行の上限15\,s、早期終了あり \\
+    試合評価 & 3対3、前後半各45\,s、4試合、左右を交互に入れ替え \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\section{探索中の結果}
+表\ref{tab:search}は\code{runs/cmaes/}に保存された各タスクの探索ログの集計値を示す。
+評価回数には開始前の既定値評価1回を含む。
+この試行で既定値のキックは不成立となり、起き上がりは失敗ペナルティを受けた。
+
+\begin{table}[!htbp]
+  \centering
+  \small
+  \caption{探索ログの集計（既定値1回と探索中の最高値）}
+  \label{tab:search}
+  \begin{tabular}{@{}lrrrr@{}}
+    \toprule
+    タスク & 世代数 & 評価回数 & 既定値 & 最高値 \\
+    \midrule
+    歩行       & 9 & 100 &  1.619 & 4.184 \\
+    キック     & 9 & 100 & $-1.000$ & 0.476 \\
+    起き上がり & 7 &  78 & $-20.000$ & 7.135 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\clearpage
+\section{再評価とプリセットの採否}
+既定値と候補を各3回再評価した結果を表\ref{tab:retests}に示す
+\cite{presets,learning}。歩行とキックはどちらの条件でも転倒が0回だった。
+
+\begin{table}[!htbp]
+  \centering
+  \caption{単体タスクの再評価結果（各条件3回の平均スコア）}
+  \label{tab:retests}
+  \begin{tabularx}{\linewidth}{@{}lrrX@{}}
+    \toprule
+    タスク & 既定値 & 候補 & 追加指標と採否 \\
+    \midrule
+    歩行 & 1.548 & 3.983 &
+      前進距離が1.46--1.69\,mから4.17--4.21\,mに伸びた。採用。 \\
+    キック & 0.444 & 0.501 &
+      飛距離は既定値0.31--0.57\,m、候補0.46--0.53\,m。
+      候補の横ずれは0.013\,m以下。採用。 \\
+    起き上がり & $-10.820$ & $-10.989$ &
+      安定成功はいずれも1回／3回。既定値を維持。 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+歩行の平均スコアは約2.6倍、キックは約13\%向上した。キックの飛距離の分布を比較するには、
+各条件3回の観測に加え、試行数を増やす必要がある。
+
+起き上がりは探索中に7.135を記録し、再評価で安定成功は1回だった。
+単発のスコアでは、初期姿勢や接地の違いに弱い候補も選ばれうる。
+ログから探索の停滞は確認できるが、局所解の形状や失敗要因の特定には追加の試行が必要である。
+
+\section{3対3の試合評価}
+歩行とキックのプリセットを併用したチームと、両方が既定値のチームを対戦させた。
+敵陣滞在率は、プレー中にボール位置を観測したサンプルのうち相手側の半面にあった割合である
+\cite{presets,learning}。転倒と強制移動を含む試合指標の判定条件は付録\ref{app:replay}に示す。
+
+\begin{table}[!htbp]
+  \centering
+  \caption{3対3の試合結果（4試合）}
+  \label{tab:matches}
+  \begin{tabular}{@{}lrr@{}}
+    \toprule
+    指標 & プリセット適用 & 既定値 \\
+    \midrule
+    得点合計               & 0 & 0 \\
+    敵陣滞在率             & 50.4\% & 30.8\% \\
+    平均転倒回数／試合      & 7.00 & 6.75 \\
+    平均強制移動回数／試合  & 0.25 & 0.00 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+4試合とも引き分けで、プリセット側の攻撃方向を正とした平均ボール位置は$+0.53$\,mだった。
+個別の寄与を調べるには、歩行かキックの片方だけを変更した比較が必要である。
