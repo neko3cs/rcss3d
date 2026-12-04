@@ -1,0 +1,25 @@
+\chapter{背景と関連技術}
+\section{RCSS3Dエージェントの構成}
+制御周期は20\,ms（50\,Hz）である。\mbox{.NET 11}エージェントのRuntimeが制御ループを管理し、
+Communicationが通信、Modelが状態保持、Decisionが行動選択を担う。
+Skillが生成した動作目標をControlが関節指令に変換する\cite{architecture,specification}。
+
+\section{共分散行列適応進化戦略}
+CMA-ESは候補の順位から探索分布を更新する\cite{hansen2001,hansen2016}。
+平均$m_g$、ステップ幅$\sigma_g$、共分散$C_g$から候補を生成し、平均を更新する。
+\begin{align}
+  y_i &\sim \mathcal{N}(0,C_g), &
+  x_i &= m_g+\sigma_g y_i,\quad i=1,\ldots,\lambda,\\
+  m_{g+1} &= m_g+\sigma_g\sum_{i=1}^{\mu}w_i y_{i:\lambda}, &
+  &\sum_{i=1}^{\mu} w_i=1.
+\end{align}
+$y_{i:\lambda}$は上位$i$番目の候補に対応する。共分散更新の主な項は次式で表せる。
+\begin{equation}
+  C_{g+1}\approx(1-c_1-c_\mu)C_g+c_1p_cp_c^\mathsf{T}
+    +c_\mu\sum_{i=1}^{\mu} w_i y_{i:\lambda}y_{i:\lambda}^{\mathsf{T}} .
+\end{equation}
+$p_c$は探索方向を累積する進化経路、$c_1,c_\mu$は学習率である。
+ステップ幅は白色化した進化経路が標準正規ベクトルの期待長を上回ると拡大する\cite{hansen2016}。
+
+図\ref{fig:cmaes-flow}に処理手順を示す。\code{pycma}にはスコアの符号を反転して渡す\cite{implementation}。
+\input{figures/cmaes-flow}
