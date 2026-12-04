@@ -1,0 +1,20 @@
+\begin{figure}[!htbp]
+  \centering
+  \begin{tikzpicture}[
+    process box/.style={draw,rounded corners=1pt,minimum width=28mm,minimum height=11mm,align=center,font=\small},
+    flow/.style={-{Stealth[length=2mm]},semithick},
+    node distance=4.5mm
+  ]
+    \node[process box] (sample) {候補を生成\\\code{ask}};
+    \node[process box,right=of sample] (decode) {実値に変換\\JSONを作成};
+    \node[process box,right=of decode] (evaluate) {動作を実行\\評価を集計};
+    \node[process box,right=of evaluate] (update) {分布を更新\\\code{tell}};
+    \draw[flow] (sample) -- (decode);
+    \draw[flow] (decode) -- (evaluate);
+    \draw[flow] (evaluate) -- (update);
+    \draw[flow] (update.north) -- ++(0,6mm) -| node[pos=.26,above,font=\footnotesize]
+      {停止条件に達するまで反復} (sample.north);
+  \end{tikzpicture}
+  \caption{シミュレータを使ったCMA-ESの1世代の処理}
+  \label{fig:cmaes-flow}
+\end{figure}

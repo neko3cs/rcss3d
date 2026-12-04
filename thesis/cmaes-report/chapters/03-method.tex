@@ -1,0 +1,80 @@
+\chapter{動作パラメータの最適化と評価関数}
+\section{探索空間と初期点}
+歩行11次元、キック13次元、起き上がり13次元の探索空間を定義した。
+係数ごとに下限$l_j$と上限$h_j$を定め、正規化値$u_j\in[0,1]$から
+$\theta_j=l_j+(h_j-l_j)u_j$で実値へ変換する。実値は外部JSONで既存スキルに渡す。
+
+初期点は\code{default}（既定値）、\code{rough}（各次元の範囲中央）、
+\code{random}（範囲内の一様乱数）から選ぶ。既定値の近傍で停滞したときに別の初期点を試せる。
+IPOPリスタートを指定した場合は、停止後に個体数を前回の2倍にし、各次元を
+$[0.1,0.9]$から一様に選んだ点で探索を再開する\cite{ipop,implementation}。
+候補が探索前に計測した既定値のスコアを超えるまで、既定値を最良値として保持する。
+
+\section{タスク別の評価関数}
+スコアは高いほど良い。胴体高$z<0.20$\,mを転倒と判定する。
+
+\subsection{歩行}
+開始姿勢を基準に前方・横方向の変位を求める。評価終了または最初の転倒までの
+前進距離を$d_{\mathrm f}$、最大横ずれを$d_{\mathrm{lat}}$とする。
+評価時間上限を$T$、最初の転倒時刻を$t_{\mathrm{fall}}$として次式で評価する。
+\begin{equation}
+ S_{\mathrm{walk}}=d_{\mathrm f}-d_{\mathrm{lat}}-
+ \begin{cases}
+  5(1+\max(0,1-t_{\mathrm{fall}}/T)), & \mbox{転倒あり},\\
+  0, & \mbox{転倒なし}.
+ \end{cases}
+\end{equation}
+早く倒れた候補ほど転倒ペナルティが大きい。
+
+\subsection{キック}
+ボールの水平変位が初めて0.05\,mを超えた時点を成立とする。
+成立後に転倒した場合、または不成立で評価中に転倒した場合は$I_{\mathrm{fall}}=1$とする。
+最終前方変位$\Delta x_b$と横ずれ$|\Delta y_b|$を用いて次式で評価する。
+\begin{equation}
+ S_{\mathrm{kick}}=
+ \begin{cases}
+  \Delta x_b-|\Delta y_b|, & \mbox{成立},\\
+  -1, & \mbox{不成立}
+ \end{cases}
+ -2I_{\mathrm{fall}} .
+\end{equation}
+
+\clearpage
+\subsection{起き上がり}
+最初の転倒から初めて$z\geq0.28$\,mに戻るまでを復帰時間$\Delta t$とする。
+復帰後1秒を保持窓とし、観測範囲内で$z\geq0.28$\,mを維持したかを判定する。
+転倒直前から保持窓の最後までの水平変位を$d_{\mathrm{shift}}$、
+保持窓内での胴体高の最大値と最小値の差を$\Delta z_{\mathrm{hold}}$とする。
+\begin{equation}
+ S_{\mathrm{getup}}=
+ \begin{cases}
+  10-\Delta t-5d_{\mathrm{shift}}-5\Delta z_{\mathrm{hold}},
+    & \mbox{転倒後に復帰し、直立を維持},\\
+  -20, & \mbox{転倒なし、復帰なし、または維持失敗}.
+ \end{cases}
+\end{equation}
+動作途中の揺れには直接罰則をかけない。試行が保持窓の途中で終了した場合は、
+取得できた範囲で判定するため、1秒間の直立を確認した場合とは検証範囲が異なる。
+
+\section{高速評価と計測の補正}
+単体評価では\code{compose.fast.yaml}を基本構成に重ね、コンテナ同梱の起動スクリプトを
+\code{rcssserver3d-fast.rb}で読み取り専用のまま差し替える\cite{fastserver}。
+\code{agentSyncMode=true}で全選手の入力を待ってから1ステップ進め、
+\code{enableRealTimeMode=false}で実時間に合わせる待機を省く。
+\code{enableInternalMonitor=false}と\code{recordLogfile=false}で内蔵描画と録画を無効にした。
+同期モードでモニター接続時に発生した異常終了を避けるため\code{threadedAgentControl=false}とした。
+
+\code{RuleHalfTime}は24時間（86{,}400\,s）に延ばし、候補の連続評価中に試合終了へ
+遷移しにくくした。エージェントはTCP 3100で制御し、評価ランナーはTCP 3200で選手と
+ボールを配置・観測する。各試行はシミュレーション時刻で計測し、タスクごとの時間上限または
+早期終了条件で打ち切る。3対3の試合評価時間は第4章に示す。
+
+初期の確認では、モニターが胴体のローカル$+X$を正面と解釈し、
+フィールド上の向きが90度ずれていた。胴体正面のローカル$+Y$から向きを求め、
+配置コマンドでもフィールド上の$0^\circ=+X$をサーバーの表現に変換し、
+前進が横ずれに数えられる問題を修正した\cite{yawfix}。
+
+配置コマンド送信直後に受信した古いフレームを初期位置にすると、
+スポーン位置からの移動が歩行距離に混入した。修正後は選手位置が指定位置の0.25\,m以内、
+向きが15度以内であることを確認する。ボールが観測できる場合はその位置も0.25\,m以内である
+フレームから計測する\cite{placementfix}。

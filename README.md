@@ -21,7 +21,7 @@ RoboCup Soccer Simulation 3D（SimSpark / `rcssserver3d`）の実験場リポジ
 .
 ├── Makefile          # サーバー・RoboViz・エージェントの起動・ビルド・テスト
 ├── docs/             # セットアップ手順・ツール使い方・調査ドキュメント
-├── notes/            # 調査・実験メモ（LaTeX 等）
+├── thesis/           # 実験レポート（LaTeX 等）
 └── src/
     ├── agents/       # .NET 11 エージェント実装（Rcss3d.Agent）
     ├── server/       # シミュレータサーバー・サンプルエージェント用 Docker Compose
