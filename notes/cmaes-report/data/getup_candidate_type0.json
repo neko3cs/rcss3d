@@ -1,0 +1,15 @@
+{
+  "motionTimeScale": 0.9178966615236448,
+  "zeroSettleTime": 0.42976342261694345,
+  "crouchTime": 0.5702416209035776,
+  "midStandTime": 0.4661042435991383,
+  "standTime": 0.29211026395667344,
+  "crouchHipPitchDeg": 49.749167672215094,
+  "crouchKneeDeg": -93.90068555536331,
+  "crouchAnklePitchDeg": 43.79812807741838,
+  "crouchArmPitchDeg": 43.75907106152849,
+  "midHipPitchDeg": 15.567554505829095,
+  "midKneeDeg": -37.89999620480337,
+  "midAnklePitchDeg": 16.12320678230057,
+  "gain": 0.5952066710059698
+}
