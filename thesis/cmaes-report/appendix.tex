@@ -76,6 +76,16 @@ foreach ($task in 'walk', 'kick', 'getup') {
 評価関数は\code{src/tools/cmaes/evaluators.py}を参照されたい。
 
 \subsection{3対3の対戦}
+単体評価から続けて実行する場合は、サーバー側に登録されたチーム名を消すため、
+起動したターミナルで\code{Ctrl+C}を押してサーバーを停止する。
+同じターミナルで次のコマンドを実行し、コンテナを作り直して起動しておく。
+\begingroup\footnotesize
+\begin{verbatim}
+wsl docker compose -f src/server/compose.yaml `
+  -f src/server/compose.fast.yaml up --force-recreate
+\end{verbatim}
+\endgroup
+
 表\ref{tab:matches}で判明している条件を明示した実行例を示す。
 試合時間はランナーが制御し、前後半それぞれ45\,sとする。
 \begingroup\footnotesize
