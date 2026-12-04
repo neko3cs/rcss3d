@@ -27,8 +27,8 @@ __pycache__/
 *.dylib
 *.a
 
-# LaTeX (for notes/)
-/notes/cmaes-report/build/
+# LaTeX (for thesis/)
+/thesis/cmaes-report/build/
 *.aux
 *.bbl
 *.blg

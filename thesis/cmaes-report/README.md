@@ -22,7 +22,7 @@ PDFは `build/main.pdf` に生成されます。
 .NETエージェントをビルドし、高速評価用サーバーを起動したうえで、リポジトリのルートから実行します。
 
 ```powershell
-uv run --locked --project src/tools python notes/cmaes-report/replay_single.py getup
+uv run --locked --project src/tools python thesis/cmaes-report/replay_single.py getup
 ```
 
 既定値と候補を各3回評価し、1試行につき1行のJSONでスコアと指標を出力します。
