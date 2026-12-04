@@ -28,6 +28,7 @@ __pycache__/
 *.a
 
 # LaTeX (for notes/)
+/notes/cmaes-report/build/
 *.aux
 *.bbl
 *.blg
@@ -41,3 +42,6 @@ __pycache__/
 *.synctex.gz
 *.toc
 *.vrb
+
+# Private reference material
+/univ_thesis/
