@@ -1,0 +1,57 @@
+\documentclass[report,lualatex,a4paper,11pt,oneside,openany]{jlreq}
+\usepackage[top=27mm,bottom=26mm,left=27mm,right=27mm]{geometry}
+\usepackage{amsmath,amssymb,booktabs,tabularx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={PPOとONNXによるRCSS3Dエージェントの二足歩行}}
+\newcommand{\code}[1]{\texttt{#1}}
+\begin{document}
+\raggedbottom
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+  \centering
+  \vspace*{0.24\textheight}
+  {\large 技術レポート\par}
+  \vspace{2.8em}
+  {\LARGE\bfseries PPOとONNXによるRCSS3Dエージェントの\\[0.5em]二足歩行\par}
+  \vspace{1.5em}
+  {\large 左右対称性と解析的逆運動学を用いた残差学習\par}
+  \vfill
+  {\large 2026年12月\par}
+  \vspace{2em}
+\end{titlepage}
+\pagenumbering{roman}
+\hypersetup{pageanchor=true}
+\chapter*{概要}
+RoboCup Soccer Simulation 3D（RCSS3D）のNAOモデルを対象に、センサー観測から
+関節の補正量を決める歩行方策を学習した。近接方策最適化（Proximal Policy Optimization、PPO）は、
+シミュレータで試した動きの報酬を手掛かりに、方策を少しずつ改善する強化学習手法である。
+学習済み方策は、異なるソフトウェア間でモデルを受け渡す共通形式
+ONNX（Open Neural Network Exchange）で書き出した。
+.NETエージェントでは、モデルを読み込んで入力から出力を計算するライブラリ
+ONNX Runtimeを使った。
+
+学習では、左右の鏡像姿勢に対して行動も鏡像になるように方策を更新した。
+初期方策が前方へ倒れ込む問題に対し、直立時の速度追従を重視する報酬と、
+安定した解析的歩行から調整を始める残差学習を導入した。
+
+最終方策は歩行周期を示す2成分を含む45次元の入力を受け取り、22関節の補正量を出力する。
+type 0の前進評価では15秒で平均6.02\,m進み、5試行すべて無転倒だった。
+比較した解析的逆運動学（IK）単体は平均4.14\,mで、残差方策による前進距離の増加は45.4\%だった。
+一方、最大横ずれは0.18\,mから1.15\,mに増え、停止指令でも平均0.89\,mの前進が残った。
+本報告は各段階の改善を、学習速度、歩行性能、推論時間の測定条件とともに示す。
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+\input{chapters/01-introduction}
+\input{chapters/02-background}
+\input{chapters/03-method}
+\input{chapters/04-evaluation}
+\input{chapters/05-conclusion}
+\input{appendix}
+\clearpage
+\phantomsection
+\addcontentsline{toc}{chapter}{参考文献}
+\input{references}
+\end{document}

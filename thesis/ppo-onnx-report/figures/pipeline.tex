@@ -1,0 +1,18 @@
+\begin{figure}[!htbp]
+  \centering
+  \begin{tikzpicture}[
+    node distance=4mm,
+    block/.style={draw,rounded corners=1pt,align=center,font=\small,minimum height=12mm,minimum width=27mm},
+    flow/.style={-{Stealth[length=2mm]},semithick}
+  ]
+    \node[block] (sim) {RCSS3D\\センサーと姿勢};
+    \node[block,right=of sim] (learn) {Python\\PPOによる学習};
+    \node[block,right=of learn] (onnx) {ONNX\\方策モデルを保存};
+    \node[block,right=of onnx] (agent) {.NET／ONNX Runtime\\推論して目標角を生成};
+    \draw[flow] (sim) -- (learn);
+    \draw[flow] (learn) -- (onnx);
+    \draw[flow] (onnx) -- (agent);
+  \end{tikzpicture}
+  \caption{シミュレータでの学習から.NETでの推論までの流れ}
+  \label{fig:pipeline}
+\end{figure}
