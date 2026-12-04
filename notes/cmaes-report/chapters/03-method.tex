@@ -57,9 +57,17 @@ $[0.1,0.9]$から一様に選んだ点で探索を再開する\cite{ipop,impleme
 取得できた範囲で判定するため、1秒間の直立を確認した場合とは検証範囲が異なる。
 
 \section{高速評価と計測の補正}
-同期・非リアルタイム設定の\code{rcssserver3d}を用いる。エージェントはTCP 3100で
-制御し、評価ランナーはTCP 3200で選手とボールの配置・観測を行う。
-評価時間はシミュレーション時刻で測る。
+単体評価では\code{compose.fast.yaml}を基本構成に重ね、コンテナ同梱の起動スクリプトを
+\code{rcssserver3d-fast.rb}で読み取り専用のまま差し替える\cite{fastserver}。
+\code{agentSyncMode=true}で全選手の入力を待ってから1ステップ進め、
+\code{enableRealTimeMode=false}で実時間に合わせる待機を省く。
+\code{enableInternalMonitor=false}と\code{recordLogfile=false}で内蔵描画と録画を無効にした。
+同期モードでモニター接続時に発生した異常終了を避けるため\code{threadedAgentControl=false}とした。
+
+\code{RuleHalfTime}は24時間（86{,}400\,s）に延ばし、候補の連続評価中に試合終了へ
+遷移しにくくした。エージェントはTCP 3100で制御し、評価ランナーはTCP 3200で選手と
+ボールを配置・観測する。各試行はシミュレーション時刻で計測し、タスクごとの時間上限または
+早期終了条件で打ち切る。3対3の試合評価時間は第4章に示す。
 
 初期の確認では、モニターが胴体のローカル$+X$を正面と解釈し、
 フィールド上の向きが90度ずれていた。胴体正面のローカル$+Y$から向きを求め、
