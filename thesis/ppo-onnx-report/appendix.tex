@@ -1,0 +1,49 @@
+\appendix
+\chapter{学習と評価の実行例}
+\label{app:replay}
+\section{最終方策の学習}
+学習はApple M5搭載MacBook Proで実施した。次の例は、リポジトリのルートで
+\code{uv}とDocker CLIが利用できるシェルから実行する。
+並列学習コマンドは高速サーバーを自動起動するため、3100番台と3200番台の使用予定ポートを空ける。
+指定値は最終方策のPRに記録された条件に基づく\cite{pr45}。
+
+\begingroup\footnotesize
+\begin{verbatim}
+uv run --locked --project src/tools --group rl python src/tools/rl/train_ppo.py \
+  --num-envs 4 --spawn-servers --n-steps 512 --total-timesteps 262144 \
+  --base-mode ik_walk --walk-params presets/cmaes/walk_type0.json \
+  --command-mode forward --symmetry-weight 0.5 --log-std-init -2.0 \
+  --checkpoint-freq 65536 --save-dir runs/rl/ppo_replay --export-onnx
+\end{verbatim}
+\endgroup
+
+\section{公開方策の評価}
+評価では別ターミナルで高速サーバーを起動する。別のチーム名を使用したサーバーを
+再利用する場合は、停止してからコンテナを作り直す。
+固定の直進指令で5回評価し、1回の上限は750ステップ（15秒）とする。
+停止の評価には、\code{--episodes 3 --command 0 0 0}を指定する。
+残差ゼロの基準を評価する場合は、同じ直進指令とIKプリセットを使い、方策だけを
+\code{walk\_policy\_residual\_zero.onnx}に替える。このファイルは
+\code{src/agents/Rcss3d.Agent.Tests/Fixtures/}にある。
+\begingroup\footnotesize
+\begin{verbatim}
+docker compose -f src/server/compose.yaml \
+  -f src/server/compose.fast.yaml up --force-recreate
+
+uv run --locked --project src/tools --group rl python src/tools/rl/eval_policy.py \
+  --policy presets/rl/walk_policy.onnx \
+  --walk-params presets/cmaes/walk_type0.json --episodes 5 --command 1 0 0
+\end{verbatim}
+\endgroup
+
+\section{.NETエージェントでの試行}
+前節の評価で使用したサーバーは、別チーム名で試行する前に停止・再作成する。
+.NETの歩行モードに、最終ONNXと基準のIKプリセットを渡す。
+このコマンドはエージェントの動作確認用である。
+\begingroup\footnotesize
+\begin{verbatim}
+dotnet run --project src/agents/Rcss3d.Agent -- \
+  --walk-onnx presets/rl/walk_policy.onnx \
+  --walk-params presets/cmaes/walk_type0.json --walk 1 0 0
+\end{verbatim}
+\endgroup
