@@ -186,22 +186,26 @@ make agent AGENT_ARGS="--walk-onnx presets/rl/walk_policy.onnx --walk-params pre
 
 ### 6.1 使い方
 ```bash
-make agent-build && make server-fast     # 事前にエージェントのビルドとサーバー起動
+make agent-build && make server-fast     # サーバーを起動したまま別ターミナルで以下を実行
+make tactics-compare TACTICS_ARGS="--players 3 --duration 10 --matches 6 --out runs/tactics/smoke.json"
 make tactics-cmaes TACTICS_ARGS="--generations 10 --players 3 --duration 45 --opponent-mode selfplay --swap-sides"
 make tactics-compare TACTICS_ARGS="--left-params runs/tactics/best_params.json --matches 4"   # 右未指定は既定値と対戦
-make agent AGENT_ARGS="--soccer --fat-proxy --tactics-params runs/tactics/best_params.json"
+make agent AGENT_ARGS="--soccer --tactics-params runs/tactics/best_params.json"
 ```
-- 成果物は `runs/tactics/`（`generations.jsonl` / `best_params.json` / `summary.json`、CMA-ES 側と同形式）。`compare --out report.json` で比較レポートを保存できる。
+- 学習前に既定値同士の 3 対 3 を連続実行し、`compare --out` の試合別 `elapsed_sim_time` と `samples` で試合時間とボール位置の観測数を確認する。戦術ツールは試合ごとに選手を接続し直す。別のツールで使用したサーバーは、チーム名と左右の割り当てを初期化するため再起動する。
+- 試合中にモニターとの接続が切れるか、シミュレーション時刻が進まなくなった場合は、その試合の途中経過を適応度に使わず処理を終了する。
+- 成果物は `runs/tactics/`（`generations.jsonl` / `best_params.json` / `summary.json`、CMA-ES 側と同形式）。
 - `--opponent-mode fixed`（既定）は相手をベースライン固定、`selfplay` は世代の最良が相手に勝ち越したら相手を更新する（スコアは世代間で比較不能になる）。`--swap-sides` は左右入れ替え戦も行って平均する。
 - `--no-fat-proxy` で通常モード（関節制御）、`--proxy-mode direct` で既存の外部 FatProxy（`--agent-port`）へ直結する。
 
-### 6.2 探索する 16 パラメータ（`space.py`、`TacticsParameters.cs` と一致）
+### 6.2 探索する 18 パラメータ（`space.py`、`TacticsParameters.cs` と一致）
 | グループ | キー（既定値 / 範囲） |
 | --- | --- |
 | 基準位置オフセット (m) | `defenderBaseXOffset` / `supporterBaseXOffset` / `forwardBaseXOffset`（0 / −3〜3） |
 | ボール追従比率 | `defenderShiftX` 0.5, `defenderShiftY` 0.35, `supporterShiftX` 0.65, `supporterShiftY` 0.45, `forwardShiftX` 0.8, `forwardShiftY` 0.4（X は 0〜1.2、Y は 0〜1）、`goalkeeperShiftY` 0.1（0〜0.5） |
 | チェイサー選出 | `fallenPenalty` 3.0（0〜10） |
 | シュート・パス判定 | `laneBlockRadius` 0.8（0.2〜2.5）、`shotBlockCheckDistance` 4.0（1〜12）、`passMinDistance` 1.5（0.5〜5）、`passMaxDistance` 8.0（3〜15）、`passMinAdvance` 1.0（−2〜5） |
+| シュート射程・ドリブル進路 (m) | `shootMaxDistance` 8.0（2〜20）、`dribbleLookAhead` 2.0（0.5〜6） |
 
 `decode` は `passMinDistance < passMaxDistance` を満たすよう補正する（.NET 側のクロス検証エラー防止）。
 
