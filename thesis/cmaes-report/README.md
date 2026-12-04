@@ -19,11 +19,5 @@ PDFは `build/main.pdf` に生成されます。
 探索例の初期点・乱数シード等は、当時の実行引数が確認できなかった箇所を補うための例示値です。
 
 起き上がりの固定候補は [追試用JSON](data/getup_candidate_type0.json) に収録しています。
-.NETエージェントをビルドし、高速評価用サーバーを起動したうえで、リポジトリのルートから実行します。
-
-```powershell
-uv run --locked --project src/tools python thesis/cmaes-report/replay_single.py getup
-```
-
-既定値と候補を各3回評価し、1試行につき1行のJSONでスコアと指標を出力します。
-歩行とキックの再評価には引数 `walk`、`kick` を使います。
+実行条件と採点処理は [単体評価ランナー](../../src/tools/cmaes/episodes.py) と
+[評価関数](../../src/tools/cmaes/evaluators.py) を参照してください。
