@@ -101,14 +101,14 @@ public static class EffectorBuilderTests
     {
         [Fact]
         public void タイプ未指定なら標準モデルのsceneを作る() =>
-            EffectorBuilder.Scene(null).ShouldBe("(scene rsg/agent/nao/nao.rsg)");
+            EffectorBuilder.Scene(null).ShouldBe("(scene rsg/agent/nao/nao.rsg)(syn)");
 
         [Fact]
         public void タイプを指定すると異種ロボット用のsceneにタイプ番号を付ける() =>
-            EffectorBuilder.Scene(3).ShouldBe("(scene rsg/agent/nao/nao_hetero.rsg 3)");
+            EffectorBuilder.Scene(3).ShouldBe("(scene rsg/agent/nao/nao_hetero.rsg 3)(syn)");
 
         [Fact]
         public void 背番号とチーム名からinitを作る() =>
-            EffectorBuilder.Init(2, "WaveDemo").ShouldBe("(init (unum 2)(teamname WaveDemo))");
+            EffectorBuilder.Init(2, "WaveDemo").ShouldBe("(init (unum 2)(teamname WaveDemo))(syn)");
     }
 }
