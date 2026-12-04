@@ -28,7 +28,7 @@ __pycache__/
 *.a
 
 # LaTeX (for thesis/)
-/thesis/cmaes-report/build/
+/thesis/*/build/
 *.aux
 *.bbl
 *.blg
