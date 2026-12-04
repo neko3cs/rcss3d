@@ -1,0 +1,39 @@
+\chapter{背景と関連技術}
+\section{近接方策最適化}
+方策は、センサー観測に応じて次の行動の確率分布を決める。
+PPOは、試行で得た報酬を基に行動の選び方を更新する\cite{ppo}。
+旧方策を$\pi_{\mathrm{old}}$、更新中の方策を$\pi_\theta$、試行データから推定した
+アドバンテージを$\hat A_t$とする。
+連続行動の確率密度の比$\rho_t=\pi_\theta(a_t\mid o_t)/\pi_{\mathrm{old}}(a_t\mid o_t)$に対して、
+方策のクリップ付き目的関数を次のように置く。
+\begin{equation}
+ L_{\mathrm{clip}}(\theta)=
+ \mathbb{E}_t\!\left[
+ \min\!\left(\rho_t\hat A_t,\,
+   \operatorname{clip}(\rho_t,1-\epsilon,1+\epsilon)\hat A_t\right)\right] .
+\end{equation}
+クリップは、確率比を大きく変えて目的関数を改善する誘因を抑える。
+本実装はStable-Baselines3のPPOを用い、その標準更新の後に鏡像一致の更新を行う\cite{pr31}。
+
+\section{鏡像一致と残差制御}
+左と右を入れ替えた状態では、同じ速度指令も鏡映して与え、出力する関節目標も対応して反転させたい。
+観測と行動の鏡映をそれぞれ$M_o$と$M_a$、方策の平均行動を$\mu_\theta$とし、
+同じロールアウト上で次の補助損失を最小化する\cite{symmetry,pr31}。
+\begin{equation}
+ L_{\mathrm{sym}}(\theta)=w_{\mathrm{sym}}\,
+  \mathbb{E}_o\!\left[
+    \operatorname{MSE}\bigl(\mu_\theta(M_o o),M_a\mu_\theta(o)\bigr)\right] .
+\end{equation}
+比較するのはサンプリングした行動ではなく平均行動であり、この損失は環境報酬に加えない。
+また、鏡像一致だけでは、左右の支持脚を順に入れ替える時間構造までは指定できない。
+
+残差制御では、解析的な方策に学習済みの補正を重ねる\cite{residual}。
+本実装では、CMA-ES済みのIK歩行が足運びと基準関節角を生成し、PPOは観測に応じた関節角の差分を学ぶ。
+ゼロ残差は解析的な基準歩行に相当するため、方策は歩行周期そのものを獲得する前に、
+既存の足運びの周辺で補正を探索できる。
+
+\section{学習と配備の分離}
+Pythonで学習した方策の計算手順と学習済みの重みをONNXファイルに保存する
+\cite{onnx,pr31}。.NETのONNX Runtimeは、そのファイルを読み込み、
+センサー観測と歩行指令から関節角の補正量を計算する\cite{ort}。
+ONNXがモデルの受け渡しを担い、ONNX Runtimeがモデルを実行する。
