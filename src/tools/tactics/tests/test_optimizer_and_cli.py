@@ -1,4 +1,7 @@
 import json
+from contextlib import nullcontext
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -104,6 +107,7 @@ def test_compare_tactics_with_swap():
     report = compare_tactics(FakeRunner(), good, S.defaults(), matches=4, swap_sides=True, log=quiet)
     assert report["matches"] == 4 and report["wins"] == 4 and report["losses"] == 0
     assert [m["swapped"] for m in report["per_match"]] == [False, True, False, True]
+    assert all(m["elapsed_sim_time"] == 45.0 and m["samples"] == 100 for m in report["per_match"])
     assert report["mean_attack_ratio"] > 0.5 and report["mean_fitness"] > 0
     flat = compare_tactics(FakeRunner(), S.defaults(), S.defaults(), matches=2, log=quiet)
     assert flat["draws"] == 2
@@ -118,6 +122,8 @@ def test_config_validation():
         MatchConfig(players_per_team=12)
     with pytest.raises(ValueError):
         MatchConfig(proxy_mode="x")
+    with pytest.raises(ValueError):
+        MatchConfig(match_duration_s=float("nan"))
 
 
 def test_cli_parsing():
@@ -142,3 +148,43 @@ def test_server_runner_build_command(tmp_path):
     assert "--tactics-params" in cmd and "--soccer" in cmd
     plain = ServerMatchRunner(MatchConfig(agent_cmd=["agent"], fat_proxy=False)).build_command("T", 1, tmp_path / "p.json", 1)
     assert "--fat-proxy" not in plain
+
+
+def test_monitor_timeout_does_not_score_partial_match(monkeypatch):
+    class InterruptedMonitor:
+        tracker = SimpleNamespace(
+            time=1.0, score_left=0, score_right=0, play_mode="PlayOn",
+            ball_position=lambda: (1.0, 2.0, 0.042),
+        )
+
+        def set_ball(self, pos):
+            pass
+
+        def set_play_mode(self, mode):
+            pass
+
+        def poll(self, timeout):
+            if self.tracker.time > 1.0:
+                raise TimeoutError("no monitor message received")
+            self.tracker.time = 2.0
+            return self.tracker
+
+    runner = ServerMatchRunner()
+    monkeypatch.setattr(runner, "_wait_sim", lambda *_: None)
+    with pytest.raises(TimeoutError, match="no monitor message received"):
+        runner._play(InterruptedMonitor(), None, nullcontext())
+
+
+def test_goal_restart_only_waits_for_clock_after_kickoff(monkeypatch):
+    runner = ServerMatchRunner()
+    monitor = Mock()
+    monitor.wait_until.side_effect = lambda predicate, timeout: (
+        predicate(SimpleNamespace(play_mode="BeforeKickOff"))
+    )
+
+    def wait_sim(*_):
+        monitor.set_play_mode.assert_called_with("KickOff_Right")
+
+    monkeypatch.setattr(runner, "_wait_sim", wait_sim)
+    runner._restart(monitor, None, nullcontext(), "KickOff_Right")
+    monitor.set_play_mode.assert_called_with("PlayOn")
