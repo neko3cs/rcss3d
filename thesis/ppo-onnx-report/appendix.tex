@@ -38,12 +38,11 @@ uv run --locked --project src/tools --group rl python src/tools/rl/eval_policy.p
 
 \section{.NETエージェントでの試行}
 前節の評価で使用したサーバーは、別チーム名で試行する前に停止・再作成する。
-.NETの歩行モードに、最終ONNXと基準のIKプリセットを渡す。
-このコマンドはエージェントの動作確認用である。
+macOSでは\code{make agent}でHomebrew側の.NET 11を選び、
+最終ONNXと基準のIKプリセットを指定して歩行モードを起動する。
 \begingroup\footnotesize
 \begin{verbatim}
-dotnet run --project src/agents/Rcss3d.Agent -- \
-  --walk-onnx presets/rl/walk_policy.onnx \
-  --walk-params presets/cmaes/walk_type0.json --walk 1 0 0
+make agent AGENT_ARGS="--walk-onnx presets/rl/walk_policy.onnx \
+  --walk-params presets/cmaes/walk_type0.json --walk 1 0 0"
 \end{verbatim}
 \endgroup
