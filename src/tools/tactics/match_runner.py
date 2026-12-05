@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import shlex
 import subprocess
 import tempfile
 import time
@@ -240,3 +241,82 @@ class ServerMatchRunner:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=5.0)
+
+
+class RecoveringMatchRunner:
+    """試合が失敗したらサーバーを再起動して同じ試合をやり直す。
+
+    rcssserver3d は選手の切断時に反則判定（`SoccerRuleAspect::AnalyseChargingFouls`）で segfault することがあり、
+    長時間の最適化ではまれに落ちる。失敗した試合の途中経過は使わず、再起動後に最初からやり直す。
+    """
+
+    def __init__(
+        self,
+        inner: MatchRunner,
+        restart_server: Callable[[], None],
+        max_retries: int = 2,
+        log: Callable[[str], None] = print,
+    ) -> None:
+        if max_retries < 1:
+            raise ValueError("max_retries must be >= 1")
+        self.inner = inner
+        self.restart_server = restart_server
+        self.max_retries = max_retries
+        self.log = log
+        self.restarts = 0
+
+    def run_match(self, left_params: Mapping[str, float], right_params: Mapping[str, float]) -> MatchMetrics:
+        # ConnectionError / TimeoutError は OSError の派生。再起動の失敗もやり直し 1 回分として数える。
+        error: Exception | None = None
+        for attempt in range(self.max_retries + 1):
+            if attempt:
+                self.restarts += 1
+                self.log(f"[recover] restarting server ({attempt}/{self.max_retries})")
+                try:
+                    self.restart_server()
+                except (OSError, RuntimeError) as exc:
+                    self.log(f"[recover] server restart failed: {exc}")
+                    error = exc
+                    continue
+            try:
+                return self.inner.run_match(left_params, right_params)
+            except (OSError, RuntimeError) as exc:
+                self.log(f"[recover] match failed: {exc}")
+                error = exc
+        assert error is not None
+        raise error
+
+
+def monitor_ready(host: str, port: int, timeout: float = 5.0) -> bool:
+    """モニターポートからシーンを受信できれば True。
+
+    Docker の公開ポートはサーバー起動前でも TCP 接続だけは成功することがあるため、メッセージの受信まで確認する。
+    """
+    try:
+        with MonitorClient(host, port) as client:
+            client.wait_for_scene(timeout)
+        return True
+    except (OSError, RuntimeError):
+        return False
+
+
+def command_server_restarter(
+    cmd: list[str], host: str, port: int, timeout: float = 90.0,
+    run: Callable[..., object] = subprocess.run,
+    ready: Callable[[str, int], bool] = monitor_ready,
+    sleep: Callable[[float], None] = time.sleep,
+) -> Callable[[], None]:
+    """`cmd` でサーバーを作り直し、モニターがシーンを送ってくるまで待つ関数を返す。"""
+
+    def restart() -> None:
+        try:
+            run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except subprocess.CalledProcessError as exc:  # SubprocessError は OSError / RuntimeError ではない
+            raise RuntimeError(f"server restart command failed with exit code {exc.returncode}: {shlex.join(cmd)}") from exc
+        deadline = time.monotonic() + timeout
+        while not ready(host, port):
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"server on {host}:{port} did not become ready after restart")
+            sleep(1.0)
+
+    return restart
