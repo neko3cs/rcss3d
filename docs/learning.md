@@ -196,8 +196,8 @@ make agent AGENT_ARGS="--soccer --tactics-params runs/tactics/best_params.json"
 ```
 - 学習前に既定値同士の 3 対 3 を連続実行し、`compare --out` の試合別 `elapsed_sim_time` と `samples` で試合時間とボール位置の観測数を確認する。戦術ツールは試合ごとに選手を接続し直す。別のツールで使用したサーバーは、チーム名と左右の割り当てを初期化するため再起動する。
 - 試合中にモニターとの接続が切れるか、シミュレーション時刻が進まなくなった場合は、その試合の途中経過を適応度に使わず処理を終了する。
-- `rcssserver3d` は選手の切断時に反則判定（`SoccerRuleAspect::AnalyseChargingFouls`）で segfault することがあり、3 対 3 で約 170 試合に 1 回落ちた。長時間の学習では `--restart-server-cmd 'make server-fast-detached'` を付け、試合が失敗したらサーバーを作り直して同じ試合を最初からやり直す（`--match-retries`、既定 2 回）。サーバーはこのコマンドで起動しておく。
-- 世代ごとに `checkpoint.pkl` を保存する。処理が止まった場合は同じ引数に `--resume` を付けると、中断した世代の最初から再開する（個体数・σ0・シード・対戦方式・`--repeats` が異なると拒否する）。
+- `rcssserver3d` は選手の切断時に反則判定（`SoccerRuleAspect::AnalyseChargingFouls`）で segfault することがあり、3 対 3 で約 170 試合に 1 回落ちた。長時間の学習では `--restart-server-cmd 'make server-fast-detached'` を付け、試合やサーバーの作り直しが失敗したら、作り直して同じ試合を最初からやり直す（`--match-retries`、既定 2 回。`--restart-server-cmd` なしでは指定できない）。サーバーはこのコマンドで起動しておく。
+- 世代ごとに `checkpoint.pkl` を保存する。処理が止まった場合は同じ引数に `--resume` を付けると、中断した世代の最初から再開する。個体数・σ0・シード・対戦方式・`--repeats`・試合条件（人数・試合時間・FatProxy の有無）・ベースライン（`--init-params`）が異なると拒否し、チェックポイントより後に書かれた `generations.jsonl` の行と `best_params.json` はチェックポイント時点へ戻す。
 - 試合ごとの適応度のばらつきが大きい（同じパラメータ同士でも 1 試合で −0.1〜3.0）。`--repeats N` で 1 評価あたりの対戦を N 回（`--swap-sides` なら 2N 試合）に増やして平均する。
 - 成果物は `runs/tactics/`（`generations.jsonl` / `best_params.json` / `summary.json`、CMA-ES 側と同形式）。
 - `--opponent-mode fixed`（既定）は相手をベースライン固定、`selfplay` は世代の最良が相手に勝ち越したら相手を更新する（スコアは世代間で比較不能になる）。`--swap-sides` は左右入れ替え戦も行って平均する。

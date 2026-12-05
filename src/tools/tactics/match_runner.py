@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import shlex
 import subprocess
 import tempfile
 import time
@@ -265,16 +266,25 @@ class RecoveringMatchRunner:
         self.restarts = 0
 
     def run_match(self, left_params: Mapping[str, float], right_params: Mapping[str, float]) -> MatchMetrics:
+        # ConnectionError / TimeoutError は OSError の派生。再起動の失敗もやり直し 1 回分として数える。
+        error: Exception | None = None
         for attempt in range(self.max_retries + 1):
+            if attempt:
+                self.restarts += 1
+                self.log(f"[recover] restarting server ({attempt}/{self.max_retries})")
+                try:
+                    self.restart_server()
+                except (OSError, RuntimeError) as exc:
+                    self.log(f"[recover] server restart failed: {exc}")
+                    error = exc
+                    continue
             try:
                 return self.inner.run_match(left_params, right_params)
-            except (OSError, RuntimeError) as exc:  # ConnectionError / TimeoutError は OSError の派生
-                if attempt == self.max_retries:
-                    raise
-                self.restarts += 1
-                self.log(f"[recover] match failed: {exc}; restarting server ({attempt + 1}/{self.max_retries})")
-                self.restart_server()
-        raise AssertionError("unreachable")
+            except (OSError, RuntimeError) as exc:
+                self.log(f"[recover] match failed: {exc}")
+                error = exc
+        assert error is not None
+        raise error
 
 
 def monitor_ready(host: str, port: int, timeout: float = 5.0) -> bool:
@@ -299,7 +309,10 @@ def command_server_restarter(
     """`cmd` でサーバーを作り直し、モニターがシーンを送ってくるまで待つ関数を返す。"""
 
     def restart() -> None:
-        run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except subprocess.CalledProcessError as exc:  # SubprocessError は OSError / RuntimeError ではない
+            raise RuntimeError(f"server restart command failed with exit code {exc.returncode}: {shlex.join(cmd)}") from exc
         deadline = time.monotonic() + timeout
         while not ready(host, port):
             if time.monotonic() >= deadline:

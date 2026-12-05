@@ -15,7 +15,7 @@ import math
 import os
 import pickle
 import random
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Mapping
 
@@ -44,6 +44,8 @@ class TacticsOptimizerConfig:
     repeats: int = 1
     output_dir: Path | None = None
     resume: bool = False
+    # 試合条件（人数・試合時間・FatProxy の有無など）。最適化には使わず、再開時の一致確認だけに使う。
+    match_settings: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.generations < 1:
@@ -89,21 +91,27 @@ def _import_cma():
     return cma
 
 
-def _checkpoint_key(config: TacticsOptimizerConfig) -> dict:
+def _checkpoint_key(
+    config: TacticsOptimizerConfig, baseline: Mapping[str, float], x0: list[float], weights: FitnessWeights,
+) -> dict:
     """再開時に一致を確認する設定（途中で変えると CMA-ES の状態やスコアの意味が変わるもの）。"""
     return {"popsize": config.popsize, "sigma0": config.sigma0, "seed": config.seed,
-            "opponent_mode": config.opponent_mode, "swap_sides": config.swap_sides, "repeats": config.repeats}
+            "opponent_mode": config.opponent_mode, "swap_sides": config.swap_sides, "repeats": config.repeats,
+            "match": dict(config.match_settings), "baseline": dict(baseline), "x0": list(x0),
+            "weights": asdict(weights)}
 
 
-def _load_checkpoint(out: Path | None, config: TacticsOptimizerConfig) -> dict:
-    path = (out or Path()) / CHECKPOINT
+def _load_checkpoint(out: Path, key: dict) -> dict:
+    path = out / CHECKPOINT
     if not path.exists():
         raise ValueError(f"no checkpoint to resume from: {path}")
     # pycma の CMAEvolutionStrategy は pickle でしか丸ごと保存できない。読み込むのは自分の out_dir に
     # このツールが書いた checkpoint.pkl だけで、他人から受け取ったファイルを渡す用途は想定しない。
     state = pickle.loads(path.read_bytes())
-    if state["config"] != _checkpoint_key(config):
-        raise ValueError(f"resume settings differ from the checkpoint: {state['config']}")
+    saved = state["config"]
+    differ = sorted(k for k in key.keys() | saved.keys() if saved.get(k) != key.get(k))
+    if differ:
+        raise ValueError(f"resume settings differ from the checkpoint: {', '.join(differ)}")
     return state
 
 
@@ -129,11 +137,17 @@ def optimize_tactics(
     baseline = {**space.defaults(), **(baseline_params or {})}
     space.validate_params(baseline)
     out = config.output_dir
-    state = _load_checkpoint(out, config) if config.resume else None
+    key = _checkpoint_key(config, baseline, x0, weights)
+    state = _load_checkpoint(out, key) if config.resume and out is not None else None
     jsonl = None
     if out is not None:
         out.mkdir(parents=True, exist_ok=True)
-        jsonl = open(out / GENERATIONS_LOG, "a" if state else "w", encoding="utf-8", newline="\n")
+        log_path = out / GENERATIONS_LOG
+        if state is not None and log_path.exists():
+            # チェックポイントより後に書かれた行（落ちた世代の記録）は再開後に書き直すので捨てる
+            with open(log_path, "rb+") as f:
+                f.truncate(state["log_size"])
+        jsonl = open(log_path, "a" if state else "w", encoding="utf-8", newline="\n")
 
     def write(record: dict) -> None:
         if jsonl is not None:
@@ -143,6 +157,7 @@ def optimize_tactics(
     def save_state() -> None:
         if out is None:
             return
+        state["log_size"] = (out / GENERATIONS_LOG).stat().st_size  # write() は毎回 flush 済み
         tmp = out / (CHECKPOINT + ".tmp")
         tmp.write_bytes(pickle.dumps(state))
         os.replace(tmp, out / CHECKPOINT)  # 書き込み途中で落ちても前の世代の状態を壊さない
@@ -160,7 +175,7 @@ def optimize_tactics(
     try:
         if state is None:
             state = {
-                "config": _checkpoint_key(config), "evaluations": 0, "matches": 0, "opponent": dict(baseline),
+                "config": key, "evaluations": 0, "matches": 0, "opponent": dict(baseline),
                 "rng": random.Random(config.seed), "run": 0, "gen": 0, "es": None, "run_best": -math.inf,
                 "stale": 0, "popsize": 0, "runs": 0, "total_generations": 0, "opponent_updates": 0,
                 "stopped_by": [],
@@ -176,6 +191,8 @@ def optimize_tactics(
             log(f"[resume] run {state['run']} gen {state['gen']} "
                 f"({state['evaluations']} evaluations, {state['matches']} matches done)")
             write({"event": "resume", "run": state["run"], "gen": state["gen"]})
+            if out is not None:  # 落ちた世代で更新された best_params.json をチェックポイント時点へ戻す
+                space.save_params(out / BEST_PARAMS, space.decode(state["best_unit"]))
 
         baseline_score = state["baseline_score"]
         while state["run"] <= config.restarts:
