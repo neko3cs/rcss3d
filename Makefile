@@ -1,4 +1,4 @@
-.PHONY: help server server-fast stop roboviz demo-agent agent agent-build agent-test tools-test monitor-smoke cmaes tactics-cmaes tactics-compare benchmark rl-train rl-export rl-eval rl-fixtures team match-11v11
+.PHONY: help server server-fast server-fast-detached stop roboviz demo-agent agent agent-build agent-test tools-test monitor-smoke cmaes tactics-cmaes tactics-compare benchmark rl-train rl-export rl-eval rl-fixtures team match-11v11
 
 AGENT_SLN := src/agents/Rcss3d.Agents.slnx
 AGENT_PROJ := src/agents/Rcss3d.Agent
@@ -42,6 +42,9 @@ server: ## rcssserver3d (Docker Compose) を起動
 
 server-fast: ## rcssserver3d を学習・高速モード（同期・非リアルタイム）で起動
 	$(COMPOSE_FAST) up
+
+server-fast-detached: ## 高速モードの rcssserver3d をバックグラウンドで作り直して起動（tactics の --restart-server-cmd 用）
+	$(COMPOSE_FAST) up -d --force-recreate rcssserver3d
 
 stop: ## rcssserver3d (Docker Compose) を停止・削除
 	$(COMPOSE) down
