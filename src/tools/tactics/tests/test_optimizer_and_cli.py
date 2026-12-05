@@ -1,4 +1,5 @@
 import json
+import subprocess
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -212,10 +213,16 @@ def test_resume_continues_from_checkpoint_like_an_uninterrupted_run(tmp_path):
     with pytest.raises(ConnectionError):  # 2 ラン目の途中（ベースライン 2 試合 + 4 世代 × 8 試合 + 3 試合目）で落ちる
         optimize_tactics(CrashingRunner(crash_at=2 + 4 * 8 + 3), S, S.initial_unit(),
                          TacticsOptimizerConfig(**cfg, output_dir=out), log=quiet)
+    # チェックポイント保存前に落ちた世代の記録と best_params.json の更新が残っている状態を作る
+    with open(out / "generations.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"event": "generation", "run": 1, "gen": 0, "lost": True}) + "\n")
+    S.save_params(out / "best_params.json", S.decode([0.0] * S.dim))
     resumed = optimize_tactics(FakeRunner(), S, S.initial_unit(),
                                TacticsOptimizerConfig(**cfg, output_dir=out, resume=True), log=quiet)
 
     assert resumed.best_params == pytest.approx(full.best_params)
+    assert S.load_params(out / "best_params.json") == pytest.approx(full.best_params)
+    assert not any(r.get("lost") for r in logs(out))
     assert (resumed.generations, resumed.runs, resumed.stopped_by) == (full.generations, full.runs, full.stopped_by)
     assert resumed.matches == full.matches  # 落ちた世代の試合は数えずにやり直す
     events = [r["event"] for r in logs(out)]
@@ -229,10 +236,19 @@ def test_resume_rejects_missing_or_mismatched_checkpoint(tmp_path):
                          TacticsOptimizerConfig(generations=1, popsize=4, output_dir=tmp_path, resume=True), log=quiet)
     optimize_tactics(FakeRunner(), S, S.initial_unit(),
                      TacticsOptimizerConfig(generations=1, popsize=4, output_dir=tmp_path), log=quiet)
-    with pytest.raises(ValueError, match="differ"):
+    with pytest.raises(ValueError, match="differ.*repeats"):
         optimize_tactics(FakeRunner(), S, S.initial_unit(),
                          TacticsOptimizerConfig(generations=2, popsize=4, repeats=2, output_dir=tmp_path, resume=True),
                          log=quiet)
+    with pytest.raises(ValueError, match="differ.*match"):  # 試合時間などの試合条件の変更も拒否する
+        optimize_tactics(FakeRunner(), S, S.initial_unit(),
+                         TacticsOptimizerConfig(generations=2, popsize=4, output_dir=tmp_path, resume=True,
+                                                match_settings={"duration": 180.0}),
+                         log=quiet)
+    with pytest.raises(ValueError, match="differ.*baseline"):  # --init-params によるベースラインの変更も拒否する
+        optimize_tactics(FakeRunner(), S, S.initial_unit(),
+                         TacticsOptimizerConfig(generations=2, popsize=4, output_dir=tmp_path, resume=True),
+                         baseline_params={**S.defaults(), "passMaxDistance": 10.0}, log=quiet)
     with pytest.raises(ValueError):
         TacticsOptimizerConfig(resume=True)
 
@@ -263,6 +279,25 @@ def test_recovering_runner_restarts_server_and_retries_the_match():
         RecoveringMatchRunner(inner, lambda: None, max_retries=0)
 
 
+def test_recovering_runner_counts_a_failed_restart_as_an_attempt():
+    outcomes = iter([TimeoutError("server did not become ready"), None])
+
+    def flaky_restart():
+        exc = next(outcomes)
+        if exc is not None:
+            raise exc
+
+    runner = RecoveringMatchRunner(CrashingRunner(crash_at=1), flaky_restart, max_retries=2, log=quiet)
+    assert runner.run_match(S.defaults(), S.defaults()).samples == 100  # 1 回目の再起動失敗で止まらない
+    assert runner.restarts == 2
+
+    def never_ready():
+        raise TimeoutError("server did not become ready")
+
+    with pytest.raises(TimeoutError):
+        RecoveringMatchRunner(CrashingRunner(crash_at=1), never_ready, max_retries=2, log=quiet).run_match({}, {})
+
+
 def test_command_server_restarter_waits_until_monitor_is_ready():
     calls, probes = [], iter([False, False, True])
     restart = command_server_restarter(
@@ -276,6 +311,13 @@ def test_command_server_restarter_waits_until_monitor_is_ready():
     with pytest.raises(TimeoutError):
         never()
 
+    def failing_run(cmd, **kw):
+        raise subprocess.CalledProcessError(2, cmd)
+
+    broken = command_server_restarter(["make", "server-fast-detached"], "h", 1, run=failing_run)
+    with pytest.raises(RuntimeError, match="exit code 2: make server-fast-detached"):
+        broken()
+
 
 def test_cli_recovery_options_wrap_the_runner():
     from tactics.run_tactics import _runner
@@ -287,6 +329,10 @@ def test_cli_recovery_options_wrap_the_runner():
     wrapped = _runner(a)
     assert isinstance(wrapped, RecoveringMatchRunner) and wrapped.max_retries == 3
     assert isinstance(_runner(p.parse_args(["compare"])), ServerMatchRunner)
+    default = _runner(p.parse_args(["compare", "--restart-server-cmd", "make server-fast-detached"]))
+    assert default.max_retries == 2
+    with pytest.raises(ValueError, match="requires --restart-server-cmd"):  # 単独指定は復旧が無効なので拒否する
+        _runner(p.parse_args(["compare", "--match-retries", "3"]))
 
 
 def test_goal_restart_only_waits_for_clock_after_kickoff(monkeypatch):

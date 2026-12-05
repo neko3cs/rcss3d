@@ -30,6 +30,9 @@ from tactics.optimizer import OPPONENT_MODES, TacticsOptimizerConfig, compare_ta
 from tactics.space import INIT_MODES, TACTICS_SPACE  # noqa: E402
 
 
+DEFAULT_MATCH_RETRIES = 2
+
+
 def _add_match_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--players", type=int, default=3, help="1 チームの人数（1〜11）")
     p.add_argument("--duration", type=float, default=45.0, help="1 試合のシミュレーション時間(s)")
@@ -42,7 +45,8 @@ def _add_match_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--agent-cmd", nargs="+", default=None, help="エージェント起動コマンド（既定: ビルド済み DLL を dotnet で実行）")
     p.add_argument("--restart-server-cmd", default=None, metavar="CMD",
                    help="試合が失敗したときにサーバーを作り直すコマンド（指定時のみ再起動して同じ試合をやり直す）")
-    p.add_argument("--match-retries", type=int, default=2, help="--restart-server-cmd 指定時、1 試合あたりのやり直し回数")
+    p.add_argument("--match-retries", type=int, default=None,
+                   help=f"1 試合あたりのやり直し回数（--restart-server-cmd と併用、既定 {DEFAULT_MATCH_RETRIES}）")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -87,9 +91,18 @@ def _runner(args: argparse.Namespace) -> MatchRunner:
         agent_cmd=args.agent_cmd,
     ))
     if not args.restart_server_cmd:
+        if args.match_retries is not None:
+            raise ValueError("--match-retries requires --restart-server-cmd")
         return runner
     restart = command_server_restarter(shlex.split(args.restart_server_cmd), args.host, args.monitor_port)
-    return RecoveringMatchRunner(runner, restart, max_retries=args.match_retries)
+    retries = DEFAULT_MATCH_RETRIES if args.match_retries is None else args.match_retries
+    return RecoveringMatchRunner(runner, restart, max_retries=retries)
+
+
+def _match_settings(args: argparse.Namespace) -> dict[str, object]:
+    """再開時に一致を確認する試合条件（変えるとスコアの意味が変わるもの）。"""
+    return {"players": args.players, "duration": args.duration, "fat_proxy": not args.no_fat_proxy,
+            "agent_cmd": args.agent_cmd}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -103,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
                 generations=args.generations, popsize=args.popsize, sigma0=args.sigma0, restarts=args.restarts,
                 stagnation_gens=args.stagnation_gens, seed=args.seed, opponent_mode=args.opponent_mode,
                 swap_sides=args.swap_sides, repeats=args.repeats, output_dir=args.out_dir, resume=args.resume,
+                match_settings=_match_settings(args),
             )
             optimize_tactics(runner, TACTICS_SPACE, x0, config, baseline_params=baseline)
             print(f"best parameters: {config.output_dir / 'best_params.json'}")
