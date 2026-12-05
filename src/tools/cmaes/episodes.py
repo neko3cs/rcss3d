@@ -59,6 +59,9 @@ class MonitorEpisodeRunner:
     poll_timeout: float = 5.0
     place_tolerance_m: float = 0.25
     place_tolerance_deg: float = 15.0
+    # 配置反映後の観測にかけてよい実時間 = episode_sec × observe_time_factor + observe_margin（秒）
+    observe_time_factor: float = 2.0
+    observe_margin: float = 30.0
 
     def _client(self) -> MonitorClient:
         if self.client_factory is not None:
@@ -135,11 +138,19 @@ class MonitorEpisodeRunner:
         t0: float | None = None
         # 配置コマンド反映前に届く（キュー済み・生成済みの）フレームを samples[0] にしないよう、反映を待つ上限
         place_deadline = time.monotonic() + self.connect_timeout
+        observe_deadline: float | None = None
         while True:
             try:
                 tracker = client.poll(self.poll_timeout)
             except TimeoutError:
                 break  # サーバーが進まない（エージェント切断など）。ここまでの観測で評価する
+            if observe_deadline is not None and time.monotonic() > observe_deadline:
+                # フレームは届くのに時刻・選手が読めない（サーバーの送信落ちで受信が崩れた等）。
+                # 途中までの観測で採点すると誤ったスコアになるので、エラーにして再起動・再試行に任せる
+                raise RuntimeError(
+                    f"episode did not finish within {self.observe_time_factor} x {episode_sec}s"
+                    f" + {self.observe_margin}s of wall-clock time ({len(samples)} samples)"
+                )
             now = tracker.time
             me = next((a for a in tracker.agents() if a.team == "Left" and a.unum == self.unum), None)
             if now is None or me is None:
@@ -152,6 +163,7 @@ class MonitorEpisodeRunner:
                         break  # 配置が反映されないまま。誤った初期位置で評価しないよう空の観測で返す
                     continue
                 t0 = now
+                observe_deadline = time.monotonic() + episode_sec * self.observe_time_factor + self.observe_margin
             samples.append(Sample(now - t0, me.pos, me.yaw_deg, tracker.ball_position()))
             if now - t0 >= episode_sec or stop(samples):
                 break
