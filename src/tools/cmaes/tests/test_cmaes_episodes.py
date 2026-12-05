@@ -6,6 +6,7 @@ import pytest
 
 from cmaes.episodes import MonitorEpisodeRunner
 from cmaes.evaluators import create_evaluator, walk_should_stop
+from cmaes.parallel import RecoveringRunner
 from monitor.tracker import AgentState
 
 
@@ -197,3 +198,94 @@ def test_placement_wait_is_bounded_even_if_frames_keep_arriving(monkeypatch):
     trace = make_runner(client, [], connect_timeout=15.0).run("walk", {}, walk_should_stop, episode_sec=10.0)
     assert trace.samples == ()
     assert client.i < 5  # 期限切れで打ち切り、残りのフレームを消費しない
+
+
+class GarbledClient(FakeClient):
+    """配置反映後 `ok_frames` フレームで受信が崩れ、時刻・選手の読めないフレームだけが届き続ける。"""
+
+    def __init__(self, script, ok_frames):
+        super().__init__(script)
+        self.ok_frames = ok_frames
+
+    def poll(self, timeout=None):
+        if self.i < self.ok_frames:
+            return super().poll(timeout)
+        self.i += 1
+        self.tracker.time, self.tracker._agents = None, []
+        return self.tracker
+
+
+def test_observation_is_bounded_by_wall_clock_when_frames_become_unreadable(monkeypatch):
+    clock = iter(range(0, 10_000, 5))
+    monkeypatch.setattr("cmaes.episodes.time.monotonic", lambda: float(next(clock)))
+    client = GarbledClient(script([0.38] * 3), ok_frames=3)
+    runner = make_runner(client, [], observe_time_factor=2.0, observe_margin=30.0)
+
+    with pytest.raises(RuntimeError, match="wall-clock"):
+        runner.run("walk", {}, walk_should_stop, episode_sec=15.0)
+
+    assert client.i < 30  # 15×2+30=60 秒相当で打ち切る（ハングしない）
+
+
+def test_garbled_episode_is_retried_after_server_restart(monkeypatch):
+    clock = iter(range(0, 100_000, 5))
+    monkeypatch.setattr("cmaes.episodes.time.monotonic", lambda: float(next(clock)))
+    clients = iter([GarbledClient(script([0.38] * 3), ok_frames=3), FakeClient(script([0.38] * 10))])
+    current = {}
+
+    def factory():
+        current.setdefault("c", next(clients))
+        return current["c"]
+
+    restarts = []
+
+    def restart():
+        restarts.append(1)
+        current.pop("c")
+
+    inner = MonitorEpisodeRunner(spawn=lambda cmd: FakeProc(), client_factory=factory)
+    runner = RecoveringRunner(inner, restart, max_retries=2, log=lambda *_: None)
+
+    trace = runner.run("walk", {}, walk_should_stop, episode_sec=2.0)
+
+    assert restarts == [1]
+    assert trace.samples[-1].t == pytest.approx(2.0)
+
+
+def test_episode_uses_given_start_pose():
+    from cmaes.start import StartPose
+
+    client = FakeClient(script([0.38] * 4, x0=-2.9))
+    client.wait_until = lambda predicate, timeout=10.0: client.tracker
+    client.tracker._agents = [AgentState("Left", 2, (-2.9, 0.05, 0.38), 4.0)]
+    procs = []
+    pose = StartPose((-2.9, 0.05), 4.0, (3.0, 3.0, 0.042))
+    trace = make_runner(client, procs).run("walk", {}, walk_should_stop, episode_sec=1.0, start=pose)
+    assert ("agent", 2, "Left", (-2.9, 0.05, 0.4), 4.0) in client.sent
+    assert ("ball", (3.0, 3.0, 0.042)) in client.sent
+    assert trace.samples
+
+
+def test_episode_reconnects_while_server_is_starting():
+    good = FakeClient(script([0.38] * 6))
+
+    class ClosingClient(FakeClient):
+        def wait_for_scene(self, timeout=10.0):
+            raise ConnectionError("monitor connection closed by server")
+
+    clients = [ClosingClient([]), ClosingClient([]), good]
+    runner = MonitorEpisodeRunner(agent_command=["dotnet", "x.dll"], spawn=lambda cmd: FakeProc(),
+                                  client_factory=lambda: clients.pop(0), reconnect_interval=0.0)
+    assert runner.run("walk", {}, walk_should_stop, episode_sec=1.0).samples
+    assert clients == []
+
+
+def test_episode_gives_up_reconnecting_after_timeout():
+    class ClosingClient(FakeClient):
+        def wait_for_scene(self, timeout=10.0):
+            raise ConnectionError("closed")
+
+    runner = MonitorEpisodeRunner(agent_command=["dotnet", "x.dll"], spawn=lambda cmd: FakeProc(),
+                                  client_factory=lambda: ClosingClient([]), connect_timeout=0.05, reconnect_interval=0.01)
+    with pytest.raises(ConnectionError):
+        runner.run("walk", {}, walk_should_stop, episode_sec=1.0)
