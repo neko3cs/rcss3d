@@ -112,6 +112,25 @@ class FastServerPool:
             raise
         return self
 
+    def restart(self, index: int) -> None:
+        """コンテナ `index` を作り直してポートが接続可能になるまで待つ（`--rm` のため落ちたコンテナは残らない）。
+
+        `docker` の失敗は `RuntimeError` にする（呼び出し側は OSError / RuntimeError だけを扱えばよい）。
+        """
+        if not 0 <= index < self.count:
+            raise IndexError(f"server index {index} out of range (count {self.count})")
+        name = self._name(index)
+        self._remove(name)
+        try:
+            self._runner(self.build_run_command(index))
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError(f"failed to start {name}: exit code {exc.returncode}") from exc
+        if name not in self._started:
+            self._started.append(name)
+        agent_port, monitor_port = self.endpoints[index]
+        self._waiter(self.host, agent_port, self.startup_timeout)
+        self._waiter(self.host, monitor_port, self.startup_timeout)
+
     def close(self) -> None:
         """起動した全コンテナを `docker rm -f` する（冪等）。"""
         started, self._started = self._started, []

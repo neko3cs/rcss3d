@@ -1,4 +1,4 @@
-.PHONY: help server server-fast server-fast-detached stop roboviz demo-agent agent agent-build agent-test tools-test monitor-smoke cmaes tactics-cmaes tactics-compare benchmark rl-train rl-export rl-eval rl-fixtures team match-11v11
+.PHONY: help server server-fast server-fast-detached stop roboviz demo-agent agent agent-build agent-test tools-test monitor-smoke cmaes cmaes-reeval tactics-cmaes tactics-compare benchmark rl-train rl-export rl-eval rl-fixtures team match-11v11
 
 AGENT_SLN := src/agents/Rcss3d.Agents.slnx
 AGENT_PROJ := src/agents/Rcss3d.Agent
@@ -72,6 +72,9 @@ monitor-smoke: ## モニターポート 3200 の疎通確認（要サーバー�
 
 cmaes: ## CMA-ES でパラメータ最適化（要 make agent-build とサーバー起動、CMAES_ARGS で引数指定。例: CMAES_ARGS="--task walk"）
 	$(AGENT_ENV) uv run --project $(TOOLS_PROJ) --group cmaes python $(TOOLS_PROJ)/cmaes/run_cmaes.py $(CMAES_ARGS)
+
+cmaes-reeval: ## CMA-ES の候補を固定して再評価・比較（CMAES_ARGS で引数指定。例: CMAES_ARGS="--task walk --candidate default --candidate presets/cmaes/walk_type0.json --episodes 10"）
+	$(AGENT_ENV) uv run --project $(TOOLS_PROJ) --group cmaes python $(TOOLS_PROJ)/cmaes/reeval_cmaes.py $(CMAES_ARGS)
 
 tactics-cmaes: ## FatProxy 戦術係数を CMA-ES で最適化（要 make agent-build とサーバー起動、TACTICS_ARGS で引数指定。例: TACTICS_ARGS="--opponent-mode selfplay --swap-sides"）
 	$(AGENT_ENV) uv run --project $(TOOLS_PROJ) --group cmaes python $(TOOLS_PROJ)/tactics/run_tactics.py optimize $(TACTICS_ARGS)

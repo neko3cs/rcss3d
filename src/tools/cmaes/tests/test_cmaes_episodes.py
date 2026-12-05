@@ -197,3 +197,42 @@ def test_placement_wait_is_bounded_even_if_frames_keep_arriving(monkeypatch):
     trace = make_runner(client, [], connect_timeout=15.0).run("walk", {}, walk_should_stop, episode_sec=10.0)
     assert trace.samples == ()
     assert client.i < 5  # 期限切れで打ち切り、残りのフレームを消費しない
+
+
+def test_episode_uses_given_start_pose():
+    from cmaes.start import StartPose
+
+    client = FakeClient(script([0.38] * 4, x0=-2.9))
+    client.wait_until = lambda predicate, timeout=10.0: client.tracker
+    client.tracker._agents = [AgentState("Left", 2, (-2.9, 0.05, 0.38), 4.0)]
+    procs = []
+    pose = StartPose((-2.9, 0.05), 4.0, (3.0, 3.0, 0.042))
+    trace = make_runner(client, procs).run("walk", {}, walk_should_stop, episode_sec=1.0, start=pose)
+    assert ("agent", 2, "Left", (-2.9, 0.05, 0.4), 4.0) in client.sent
+    assert ("ball", (3.0, 3.0, 0.042)) in client.sent
+    assert trace.samples
+
+
+def test_episode_reconnects_while_server_is_starting():
+    good = FakeClient(script([0.38] * 6))
+
+    class ClosingClient(FakeClient):
+        def wait_for_scene(self, timeout=10.0):
+            raise ConnectionError("monitor connection closed by server")
+
+    clients = [ClosingClient([]), ClosingClient([]), good]
+    runner = MonitorEpisodeRunner(agent_command=["dotnet", "x.dll"], spawn=lambda cmd: FakeProc(),
+                                  client_factory=lambda: clients.pop(0), reconnect_interval=0.0)
+    assert runner.run("walk", {}, walk_should_stop, episode_sec=1.0).samples
+    assert clients == []
+
+
+def test_episode_gives_up_reconnecting_after_timeout():
+    class ClosingClient(FakeClient):
+        def wait_for_scene(self, timeout=10.0):
+            raise ConnectionError("closed")
+
+    runner = MonitorEpisodeRunner(agent_command=["dotnet", "x.dll"], spawn=lambda cmd: FakeProc(),
+                                  client_factory=lambda: ClosingClient([]), connect_timeout=0.05, reconnect_interval=0.01)
+    with pytest.raises(ConnectionError):
+        runner.run("walk", {}, walk_should_stop, episode_sec=1.0)
