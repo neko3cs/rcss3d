@@ -7,8 +7,12 @@
 from __future__ import annotations
 
 import math
+import random
+import statistics
 from dataclasses import dataclass, field
 from typing import Callable, Mapping, Protocol, Sequence
+
+from .start import StartNoise, StartPose
 
 TASKS = ("walk", "kick", "getup")
 
@@ -40,15 +44,25 @@ StopPredicate = Callable[[Sequence[Sample]], bool]
 
 
 class EpisodeRunner(Protocol):
-    def run(self, task: str, params: Mapping[str, float], stop: StopPredicate, episode_sec: float) -> EpisodeTrace:
-        """候補パラメータで 1 エピソード実行する。`stop(samples)` が真になったら（転倒など）早期に打ち切る。"""
+    def run(
+        self,
+        task: str,
+        params: Mapping[str, float],
+        stop: StopPredicate,
+        episode_sec: float,
+        start: StartPose | None = None,
+    ) -> EpisodeTrace:
+        """候補パラメータで 1 エピソード実行する。`stop(samples)` が真になったら（転倒など）早期に打ち切る。
+        `start` が None ならタスク既定の初期配置を使う。"""
         ...
 
 
 class Evaluator(Protocol):
     task: str
 
-    def evaluate(self, params: Mapping[str, float]) -> Evaluation: ...
+    def evaluate(self, params: Mapping[str, float], seed: int | None = None) -> Evaluation:
+        """`seed` は初期配置のばらつきの乱数シード。同じ seed なら同じ初期配置列で評価する（候補間の比較を公平にする）。"""
+        ...
 
 
 # ---- 共通ヘルパー -----------------------------------------------------------------
@@ -208,8 +222,37 @@ def make_getup_should_stop(hold_sec: float = GetUpWeights.hold_sec) -> StopPredi
 
 
 # ---- エピソード評価器 ---------------------------------------------------------------
+def average_evaluations(results: Sequence[Evaluation]) -> Evaluation:
+    """複数試行の評価を平均する。スコアは平均、数値メトリクスは平均、真偽値メトリクスは真の割合にする。
+
+    試行ごとのスコアと、平均・標準偏差・最小・最大も `episodes` / `scores` / `score_*` としてメトリクスへ残す。
+    """
+    if not results:
+        raise ValueError("results must not be empty")
+    scores = [r.score for r in results]
+    metrics: dict[str, object] = {}
+    for key in dict.fromkeys(k for r in results for k in r.metrics):
+        values = [r.metrics[key] for r in results if r.metrics.get(key) is not None]
+        if values and all(isinstance(v, bool) for v in values):
+            metrics[key] = sum(values) / len(values)
+        elif values and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values):
+            metrics[key] = sum(values) / len(values)
+    metrics.update(
+        episodes=len(scores),
+        scores=scores,
+        score_std=statistics.stdev(scores) if len(scores) > 1 else 0.0,
+        score_min=min(scores),
+        score_max=max(scores),
+    )
+    return Evaluation(sum(scores) / len(scores), metrics)  # type: ignore[arg-type]
+
+
 class EpisodeEvaluator:
-    """`EpisodeRunner` でエピソードを実行し、タスク別の評価関数でスコアにする。"""
+    """`EpisodeRunner` でエピソードを実行し、タスク別の評価関数でスコアにする。
+
+    `episodes` > 1 なら同じ候補を複数回試行し、平均スコアで評価する（評価ノイズ対策）。
+    `start_noise` があれば試行ごとに初期配置をずらす。ずらし方は `evaluate` の `seed` で決まる。
+    """
 
     def __init__(
         self,
@@ -218,21 +261,37 @@ class EpisodeEvaluator:
         episode_sec: float,
         score_fn: Callable[[EpisodeTrace], Evaluation],
         stop: StopPredicate,
+        episodes: int = 1,
+        start_noise: StartNoise | None = None,
     ) -> None:
         if episode_sec <= 0:
             raise ValueError("episode_sec must be positive")
+        if episodes < 1:
+            raise ValueError("episodes must be >= 1")
         self.task = task
+        self.episodes = episodes
+        self.start_noise = start_noise if start_noise is not None and start_noise.active else None
         self._runner = runner
         self._episode_sec = episode_sec
         self._score_fn = score_fn
         self._stop = stop
 
-    def evaluate(self, params: Mapping[str, float]) -> Evaluation:
-        trace = self._runner.run(self.task, params, self._stop, self._episode_sec)
+    def _run_once(self, params: Mapping[str, float], start: StartPose | None) -> Evaluation:
+        trace = self._runner.run(self.task, params, self._stop, self._episode_sec, start=start)
         result = self._score_fn(trace)
         if not math.isfinite(result.score):
             return Evaluation(-1e6, {**result.metrics, "non_finite_score": True})
         return result
+
+    def evaluate(self, params: Mapping[str, float], seed: int | None = None) -> Evaluation:
+        rng = random.Random(seed)
+        results = []
+        for _ in range(self.episodes):
+            start = self.start_noise.sample(self.task, rng) if self.start_noise is not None else None
+            results.append(self._run_once(params, start))
+        if len(results) == 1 and self.start_noise is None:
+            return results[0]
+        return average_evaluations(results)
 
 
 def create_evaluator(
@@ -242,14 +301,19 @@ def create_evaluator(
     walk: WalkWeights | None = None,
     kick: KickWeights | None = None,
     getup: GetUpWeights | None = None,
+    episodes: int = 1,
+    start_noise: StartNoise | None = None,
 ) -> EpisodeEvaluator:
+    extra = {"episodes": episodes, "start_noise": start_noise}
     if task == "walk":
         w = walk or WalkWeights()
-        return EpisodeEvaluator(task, runner, episode_sec, lambda t: score_walk(t, w), walk_should_stop)
+        return EpisodeEvaluator(task, runner, episode_sec, lambda t: score_walk(t, w), walk_should_stop, **extra)
     if task == "kick":
         k = kick or KickWeights()
-        return EpisodeEvaluator(task, runner, episode_sec, lambda t: score_kick(t, k), kick_should_stop)
+        return EpisodeEvaluator(task, runner, episode_sec, lambda t: score_kick(t, k), kick_should_stop, **extra)
     if task == "getup":
         g = getup or GetUpWeights()
-        return EpisodeEvaluator(task, runner, episode_sec, lambda t: score_getup(t, g), make_getup_should_stop(g.hold_sec))
+        return EpisodeEvaluator(
+            task, runner, episode_sec, lambda t: score_getup(t, g), make_getup_should_stop(g.hold_sec), **extra
+        )
     raise ValueError(f"unknown task '{task}' (expected one of: {', '.join(TASKS)})")
