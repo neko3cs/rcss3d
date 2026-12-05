@@ -188,7 +188,7 @@ class FakeRunner:
     def __init__(self, samples):
         self.samples, self.calls = samples, []
 
-    def run(self, task, params, stop, episode_sec):
+    def run(self, task, params, stop, episode_sec, start=None):
         self.calls.append((task, dict(params), episode_sec))
         return EpisodeTrace(tuple(self.samples), episode_sec)
 

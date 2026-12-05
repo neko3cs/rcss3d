@@ -88,6 +88,34 @@ make agent AGENT_ARGS="--soccer --walk-params presets/cmaes/walk_type0.json --ki
 
 - プリセットの読み込み・範囲検証は Python（`src/tools/cmaes/tests/test_cmaes_presets.py`）と .NET（`SkillParameterFilesTests`）の両方でテストしている。
 
+### 4.2 評価ノイズ対策・並列評価・再評価（Issue #49）
+
+上の初版プリセットは 1 候補 1 試行・約 100 評価で探索しており、評価ノイズと探索予算の不足が課題だった。`make cmaes` には次のオプションがある（既定値はすべて従来どおりの動作）。
+
+| オプション | 内容 |
+| --- | --- |
+| `--episodes-per-eval N` | 1 候補を N 回試行した平均スコアで評価する |
+| `--start-noise-xy M` / `--start-noise-yaw D` | 試行ごとに選手の初期位置（x・y 各 ±M m）と向き（±D°）をずらす（ボールは動かさない）。同じ世代の候補は同じずらし方（同じシード）で評価する |
+| `--stagnation-metric mean` | 停滞判定を世代内の最良ではなく世代平均で行う（単発の高スコアに引きずられない） |
+| `--min-sigma S` | σ が S 未満になったら収束として打ち切る |
+| `--servers N` | 高速モードのコンテナを N 台起動して世代内の候補を並列に評価する（`make server-fast` は不要、ポートは `3110+i` / `3210+i`）。試行が失敗したらそのコンテナを作り直してやり直す（`--episode-retries`、既定 2 回）。配置反映後の観測が実時間で `episode_sec × 2 + 30` 秒を超えた試行も失敗として扱う（受信が追いつかずサーバーがモニター送信を落とすと、時刻・選手の読めないフレームが届き続けてハングするため） |
+
+```bash
+make cmaes CMAES_ARGS="--task kick --type 0 --popsize 11 --generations 100 --restarts 2 \
+  --episodes-per-eval 3 --start-noise-xy 0.05 --start-noise-yaw 5 \
+  --stagnation-gens 15 --stagnation-metric mean --min-sigma 0.01 --servers 4 --output-dir runs/cmaes/kick"
+```
+
+- 出力（`--output-dir`）: `generations.jsonl`（世代ごとの最良・平均・標準偏差・σ・累積評価回数・分布の中心）、`curve.csv`（学習曲線の作図用）、`best_params.json`（探索中の最良の 1 個体）、`mean_params_run<r>.json`（ラン r の CMA-ES 分布の中心）、`summary.json`。
+- 評価ノイズが大きいと最良の 1 個体は運よく高く出た候補になりやすい。採用候補は `best_params.json` と `mean_params_run<r>.json` の両方を再評価して選ぶ。
+
+候補の再評価（`make cmaes-reeval`）は、全候補を同じシード列（同じ初期配置列）で各 N 回試行し、平均・標準偏差・範囲と、最初の候補（基準）との対応のある差を出す。差の平均が標準誤差の 2 倍を超えた候補に `*` が付く。
+
+```bash
+make cmaes-reeval CMAES_ARGS="--task kick --type 0 --episodes 10 --start-noise-xy 0.05 --start-noise-yaw 5 --servers 4 \
+  --candidate default --candidate preset=presets/cmaes/kick_type0.json --candidate mean=runs/cmaes/kick/mean_params_run0.json"
+```
+
 ---
 
 ## 5. PPO + ONNX 歩行パイプライン（`src/tools/rl/` ⇔ `OnnxWalkSkill`）

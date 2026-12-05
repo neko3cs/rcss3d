@@ -21,7 +21,7 @@ class QuadraticEvaluator:
     def __init__(self, space, target=0.7):
         self.task, self.space, self.target, self.calls = space.task, space, target, 0
 
-    def evaluate(self, params):
+    def evaluate(self, params, seed=None):
         self.calls += 1
         unit = self.space.encode(params)
         return Evaluation(-sum((u - self.target) ** 2 for u in unit), {"calls": self.calls})
@@ -35,7 +35,7 @@ class DecayingEvaluator:
     def __init__(self):
         self.calls = 0
 
-    def evaluate(self, params):
+    def evaluate(self, params, seed=None):
         self.calls += 1
         return Evaluation(-float(self.calls))
 
@@ -175,3 +175,90 @@ def test_cli_rejects_missing_init_params_file(tmp_path):
     )
     assert done.returncode == 2
     assert "error" in done.stderr
+
+
+class SeedRecordingEvaluator(QuadraticEvaluator):
+    def __init__(self, space):
+        super().__init__(space)
+        self.seeds = []
+
+    def evaluate(self, params, seed=None):
+        self.seeds.append(seed)
+        return super().evaluate(params)
+
+
+def test_same_generation_shares_seed_and_generations_differ(tmp_path):
+    space = get_space("walk")
+    ev = SeedRecordingEvaluator(space)
+    optimize(ev, space, initial_point(space), OptimizerConfig(generations=3, popsize=4, seed=2), log=quiet)
+    baseline, *gens = ev.seeds
+    groups = [gens[i * 4:(i + 1) * 4] for i in range(3)]
+    assert all(len(set(g)) == 1 for g in groups)
+    assert len({g[0] for g in groups} | {baseline}) == 4
+
+
+def test_writes_mean_params_and_learning_curve(tmp_path):
+    space = get_space("walk")
+    cfg = OptimizerConfig(generations=4, popsize=6, restarts=1, seed=3, output_dir=tmp_path)
+    result = optimize(QuadraticEvaluator(space), space, initial_point(space), cfg, log=quiet)
+
+    assert len(result.mean_params) == 2
+    for run in range(2):
+        assert space.load_json(tmp_path / f"mean_params_run{run}.json") == pytest.approx(result.mean_params[run])
+    rows = (tmp_path / "curve.csv").read_text(encoding="utf-8").splitlines()
+    assert rows[0] == "run,gen,popsize,evaluations,gen_best,gen_mean,gen_std,best_so_far,sigma"
+    assert len(rows) == 1 + 8
+    assert [r.split(",")[:3] for r in rows[1:3]] == [["0", "0", "6"], ["0", "1", "6"]]
+    assert rows[-1].split(",")[3] == str(result.evaluations)
+    gens = [r for r in read_log(tmp_path) if r["event"] == "generation"]
+    assert all({"gen_std", "gen_worst", "evaluations", "mean_params", "stale"} <= set(g) for g in gens)
+    summary = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+    assert summary["episodes_per_eval"] == 1 and summary["servers"] == 1 and len(summary["mean_params"]) == 2
+
+
+class NoisyBestEvaluator:
+    """世代平均は下がり続けるが、毎世代 1 個体だけ過去最高を更新する評価器。"""
+
+    task = "walk"
+
+    def __init__(self):
+        self.calls = 0
+
+    def evaluate(self, params, seed=None):
+        self.calls += 1
+        return Evaluation(float(self.calls) if self.calls % 4 == 0 else -float(self.calls))
+
+
+def test_mean_stagnation_ignores_lucky_single_scores(tmp_path):
+    space = get_space("walk")
+    by_best = optimize(NoisyBestEvaluator(), space, initial_point(space),
+                       OptimizerConfig(generations=12, popsize=4, stagnation_gens=3), log=quiet)
+    by_mean = optimize(NoisyBestEvaluator(), space, initial_point(space),
+                       OptimizerConfig(generations=12, popsize=4, stagnation_gens=3, stagnation_metric="mean"), log=quiet)
+    assert by_best.stopped_by == ["max_generations"] and by_best.generations == 12
+    assert by_mean.stopped_by == ["stagnation"] and by_mean.generations == 4
+
+
+def test_min_sigma_stops_run():
+    space = get_space("walk")
+    result = optimize(QuadraticEvaluator(space), space, initial_point(space),
+                      OptimizerConfig(generations=50, popsize=6, sigma0=0.3, min_sigma=0.5), log=quiet)
+    assert result.stopped_by == ["sigma_converged"] and result.generations == 1
+
+
+def test_pool_spreads_generation_over_evaluators(tmp_path):
+    from cmaes.parallel import EvaluatorPool
+
+    space = get_space("walk")
+    evs = [QuadraticEvaluator(space) for _ in range(3)]
+    result = optimize(EvaluatorPool(evs), space, initial_point(space),
+                      OptimizerConfig(generations=3, popsize=9, seed=4, output_dir=tmp_path), log=quiet)
+    assert sum(ev.calls for ev in evs) == result.evaluations == 1 + 27
+    assert all(ev.calls > 0 for ev in evs)
+    assert json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))["servers"] == 3
+
+
+@pytest.mark.parametrize("kwargs", [{"stagnation_metric": "median"}, {"min_sigma": -0.1}])
+def test_new_config_validation(kwargs):
+    with pytest.raises(ValueError):
+        OptimizerConfig(**kwargs)

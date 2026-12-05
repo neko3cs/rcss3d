@@ -19,18 +19,13 @@ from monitor.tracker import AgentState
 
 from .evaluators import EpisodeTrace, Sample, StopPredicate
 from .space import get_space
+from .start import StartPose, default_start
 
 # タスク別のエージェント起動引数とパラメータ JSON のオプション名
 _SCENARIOS: dict[str, tuple[str, list[str]]] = {
     "walk": ("--walk-params", ["--walk", "1", "0", "0"]),
     "kick": ("--kick-params", ["--soccer"]),
     "getup": ("--getup-params", ["--fall-test", "front"]),
-}
-# タスク別の初期配置: (選手 xy, 選手の向き deg, ボール xyz)
-_START: dict[str, tuple[tuple[float, float], float, tuple[float, float, float]]] = {
-    "walk": ((-3.0, 0.0), 0.0, (3.0, 3.0, 0.042)),
-    "kick": ((-0.6, 0.0), 0.0, (0.0, 0.0, 0.042)),
-    "getup": ((-3.0, 0.0), 0.0, (3.0, 3.0, 0.042)),
 }
 
 
@@ -60,9 +55,13 @@ class MonitorEpisodeRunner:
     )
     client_factory: Callable[[], MonitorClient] | None = None
     connect_timeout: float = 15.0
+    reconnect_interval: float = 0.5
     poll_timeout: float = 5.0
     place_tolerance_m: float = 0.25
     place_tolerance_deg: float = 15.0
+    # 配置反映後の観測にかけてよい実時間 = episode_sec × observe_time_factor + observe_margin（秒）
+    observe_time_factor: float = 2.0
+    observe_margin: float = 30.0
 
     def _client(self) -> MonitorClient:
         if self.client_factory is not None:
@@ -77,20 +76,46 @@ class MonitorEpisodeRunner:
             cmd += ["--type", str(self.robot_type)]
         return [*cmd, option, str(params_path), *scenario]
 
-    def run(self, task: str, params: Mapping[str, float], stop: StopPredicate, episode_sec: float) -> EpisodeTrace:
+    def run(
+        self,
+        task: str,
+        params: Mapping[str, float],
+        stop: StopPredicate,
+        episode_sec: float,
+        start: StartPose | None = None,
+    ) -> EpisodeTrace:
         space = get_space(task)
         with tempfile.TemporaryDirectory(prefix="rcss3d-cmaes-") as tmp:
             params_path = Path(tmp) / f"{task}.json"
             space.save_json(params_path, params)
-            (px, py), yaw, ball = _START[task]
-            with self._client() as client:
-                client.wait_for_scene(self.connect_timeout)
+            pose = start or default_start(task)
+            (px, py), yaw, ball = pose.xy, pose.yaw_deg, pose.ball
+            client = self._connect()
+            try:
                 proc = self.spawn(self.build_command(task, params_path))
                 try:
                     return self._observe(client, task, stop, episode_sec, (px, py), yaw, ball)
                 finally:
                     self._stop_agent(proc)
                     self._wait_agent_gone(client)
+            finally:
+                client.__exit__(None, None, None)
+
+    def _connect(self) -> MonitorClient:
+        """モニターへ接続してシーンを受け取るまで待つ。起動直後のサーバーはポートが開いていても接続をすぐ閉じるので、
+        `connect_timeout` までつなぎ直す。"""
+        deadline = time.monotonic() + self.connect_timeout
+        while True:
+            client = self._client()
+            try:
+                client.__enter__()
+                client.wait_for_scene(max(0.5, deadline - time.monotonic()))
+                return client
+            except (ConnectionError, TimeoutError):  # ConnectionRefusedError も ConnectionError の派生
+                client.__exit__(None, None, None)
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(self.reconnect_interval)
 
     def _is_present(self, tracker: MonitorTracker) -> bool:
         return any(a.team == "Left" and a.unum == self.unum for a in tracker.agents())
@@ -113,11 +138,19 @@ class MonitorEpisodeRunner:
         t0: float | None = None
         # 配置コマンド反映前に届く（キュー済み・生成済みの）フレームを samples[0] にしないよう、反映を待つ上限
         place_deadline = time.monotonic() + self.connect_timeout
+        observe_deadline: float | None = None
         while True:
             try:
                 tracker = client.poll(self.poll_timeout)
             except TimeoutError:
                 break  # サーバーが進まない（エージェント切断など）。ここまでの観測で評価する
+            if observe_deadline is not None and time.monotonic() > observe_deadline:
+                # フレームは届くのに時刻・選手が読めない（サーバーの送信落ちで受信が崩れた等）。
+                # 途中までの観測で採点すると誤ったスコアになるので、エラーにして再起動・再試行に任せる
+                raise RuntimeError(
+                    f"episode did not finish within {self.observe_time_factor} x {episode_sec}s"
+                    f" + {self.observe_margin}s of wall-clock time ({len(samples)} samples)"
+                )
             now = tracker.time
             me = next((a for a in tracker.agents() if a.team == "Left" and a.unum == self.unum), None)
             if now is None or me is None:
@@ -130,6 +163,7 @@ class MonitorEpisodeRunner:
                         break  # 配置が反映されないまま。誤った初期位置で評価しないよう空の観測で返す
                     continue
                 t0 = now
+                observe_deadline = time.monotonic() + episode_sec * self.observe_time_factor + self.observe_margin
             samples.append(Sample(now - t0, me.pos, me.yaw_deg, tracker.ball_position()))
             if now - t0 >= episode_sec or stop(samples):
                 break
