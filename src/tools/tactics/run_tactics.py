@@ -11,13 +11,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
 from pathlib import Path
 
 if __package__ in (None, ""):  # スクリプト直接実行時は src/tools を import パスへ追加する
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tactics.match_runner import PROXY_MODES, MatchConfig, ServerMatchRunner  # noqa: E402
+from tactics.match_runner import (  # noqa: E402
+    PROXY_MODES,
+    MatchConfig,
+    MatchRunner,
+    RecoveringMatchRunner,
+    ServerMatchRunner,
+    command_server_restarter,
+)
 from tactics.optimizer import OPPONENT_MODES, TacticsOptimizerConfig, compare_tactics, optimize_tactics  # noqa: E402
 from tactics.space import INIT_MODES, TACTICS_SPACE  # noqa: E402
 
@@ -32,6 +40,9 @@ def _add_match_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--agent-port", type=int, default=3100)
     p.add_argument("--monitor-port", type=int, default=3200)
     p.add_argument("--agent-cmd", nargs="+", default=None, help="エージェント起動コマンド（既定: ビルド済み DLL を dotnet で実行）")
+    p.add_argument("--restart-server-cmd", default=None, metavar="CMD",
+                   help="試合が失敗したときにサーバーを作り直すコマンド（指定時のみ再起動して同じ試合をやり直す）")
+    p.add_argument("--match-retries", type=int, default=2, help="--restart-server-cmd 指定時、1 試合あたりのやり直し回数")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -49,7 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--init-params", type=Path, default=None, help="初期点・ベースラインにする JSON（--init-mode より優先）")
     o.add_argument("--opponent-mode", choices=OPPONENT_MODES, default="fixed")
     o.add_argument("--swap-sides", action="store_true", help="左右を入れ替えた試合も行い平均する")
+    o.add_argument("--repeats", type=int, default=1, help="1 評価あたりの対戦回数（--swap-sides なら 1 回 = 左右 2 試合）")
     o.add_argument("--out-dir", type=Path, default=Path("runs") / "tactics")
+    o.add_argument("--resume", action="store_true", help="--out-dir の checkpoint.pkl から中断した次の世代を再開する")
     _add_match_args(o)
 
     c = sub.add_parser("compare", help="2 つの戦術パラメータを対戦させて比較する")
@@ -62,8 +75,8 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def _runner(args: argparse.Namespace) -> ServerMatchRunner:
-    return ServerMatchRunner(MatchConfig(
+def _runner(args: argparse.Namespace) -> MatchRunner:
+    runner = ServerMatchRunner(MatchConfig(
         players_per_team=args.players,
         match_duration_s=args.duration,
         fat_proxy=not args.no_fat_proxy,
@@ -73,6 +86,10 @@ def _runner(args: argparse.Namespace) -> ServerMatchRunner:
         monitor_port=args.monitor_port,
         agent_cmd=args.agent_cmd,
     ))
+    if not args.restart_server_cmd:
+        return runner
+    restart = command_server_restarter(shlex.split(args.restart_server_cmd), args.host, args.monitor_port)
+    return RecoveringMatchRunner(runner, restart, max_retries=args.match_retries)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -85,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
             config = TacticsOptimizerConfig(
                 generations=args.generations, popsize=args.popsize, sigma0=args.sigma0, restarts=args.restarts,
                 stagnation_gens=args.stagnation_gens, seed=args.seed, opponent_mode=args.opponent_mode,
-                swap_sides=args.swap_sides, output_dir=args.out_dir,
+                swap_sides=args.swap_sides, repeats=args.repeats, output_dir=args.out_dir, resume=args.resume,
             )
             optimize_tactics(runner, TACTICS_SPACE, x0, config, baseline_params=baseline)
             print(f"best parameters: {config.output_dir / 'best_params.json'}")

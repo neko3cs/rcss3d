@@ -8,7 +8,12 @@ import pytest
 pytest.importorskip("cma")
 
 from tactics.evaluator import MatchMetrics  # noqa: E402
-from tactics.match_runner import MatchConfig, ServerMatchRunner  # noqa: E402
+from tactics.match_runner import (  # noqa: E402
+    MatchConfig,
+    RecoveringMatchRunner,
+    ServerMatchRunner,
+    command_server_restarter,
+)
 from tactics.optimizer import TacticsOptimizerConfig, compare_tactics, optimize_tactics  # noqa: E402
 from tactics.run_tactics import build_parser  # noqa: E402
 from tactics.space import TACTICS_SPACE as S  # noqa: E402
@@ -173,6 +178,115 @@ def test_monitor_timeout_does_not_score_partial_match(monkeypatch):
     monkeypatch.setattr(runner, "_wait_sim", lambda *_: None)
     with pytest.raises(TimeoutError, match="no monitor message received"):
         runner._play(InterruptedMonitor(), None, nullcontext())
+
+
+def test_repeats_average_more_matches_per_evaluation():
+    runner = FakeRunner()
+    cfg = TacticsOptimizerConfig(generations=2, popsize=4, swap_sides=True, repeats=3)
+    result = optimize_tactics(runner, S, S.initial_unit(), cfg, log=quiet)
+    assert result.matches == result.evaluations * 6 == runner.calls
+    with pytest.raises(ValueError):
+        TacticsOptimizerConfig(repeats=0)
+
+
+class CrashingRunner(FakeRunner):
+    """`crash_at` 回目の試合でサーバーが落ちたように例外を投げる。"""
+
+    def __init__(self, crash_at):
+        super().__init__()
+        self.crash_at = crash_at
+
+    def run_match(self, left, right):
+        if self.calls + 1 == self.crash_at:
+            self.crash_at = None
+            raise ConnectionError("monitor connection closed by server")
+        return super().run_match(left, right)
+
+
+def test_resume_continues_from_checkpoint_like_an_uninterrupted_run(tmp_path):
+    cfg = dict(generations=4, popsize=4, seed=5, swap_sides=True, restarts=1)
+    full = optimize_tactics(FakeRunner(), S, S.initial_unit(),
+                            TacticsOptimizerConfig(**cfg, output_dir=tmp_path / "full"), log=quiet)
+
+    out = tmp_path / "resumed"
+    with pytest.raises(ConnectionError):  # 2 ラン目の途中（ベースライン 2 試合 + 4 世代 × 8 試合 + 3 試合目）で落ちる
+        optimize_tactics(CrashingRunner(crash_at=2 + 4 * 8 + 3), S, S.initial_unit(),
+                         TacticsOptimizerConfig(**cfg, output_dir=out), log=quiet)
+    resumed = optimize_tactics(FakeRunner(), S, S.initial_unit(),
+                               TacticsOptimizerConfig(**cfg, output_dir=out, resume=True), log=quiet)
+
+    assert resumed.best_params == pytest.approx(full.best_params)
+    assert (resumed.generations, resumed.runs, resumed.stopped_by) == (full.generations, full.runs, full.stopped_by)
+    assert resumed.matches == full.matches  # 落ちた世代の試合は数えずにやり直す
+    events = [r["event"] for r in logs(out)]
+    assert events.count("resume") == 1 and events.count("baseline") == 1
+    assert events.count("generation") == full.generations
+
+
+def test_resume_rejects_missing_or_mismatched_checkpoint(tmp_path):
+    with pytest.raises(ValueError, match="no checkpoint"):
+        optimize_tactics(FakeRunner(), S, S.initial_unit(),
+                         TacticsOptimizerConfig(generations=1, popsize=4, output_dir=tmp_path, resume=True), log=quiet)
+    optimize_tactics(FakeRunner(), S, S.initial_unit(),
+                     TacticsOptimizerConfig(generations=1, popsize=4, output_dir=tmp_path), log=quiet)
+    with pytest.raises(ValueError, match="differ"):
+        optimize_tactics(FakeRunner(), S, S.initial_unit(),
+                         TacticsOptimizerConfig(generations=2, popsize=4, repeats=2, output_dir=tmp_path, resume=True),
+                         log=quiet)
+    with pytest.raises(ValueError):
+        TacticsOptimizerConfig(resume=True)
+
+
+def test_recovering_runner_restarts_server_and_retries_the_match():
+    inner = CrashingRunner(crash_at=1)
+    restarts = []
+    runner = RecoveringMatchRunner(inner, lambda: restarts.append(1), max_retries=2, log=quiet)
+    assert runner.run_match(S.defaults(), S.defaults()).samples == 100
+    assert restarts == [1] and runner.restarts == 1
+
+    class AlwaysFails:
+        def run_match(self, left, right):
+            raise TimeoutError("simulation clock stopped advancing")
+
+    failing = RecoveringMatchRunner(AlwaysFails(), lambda: restarts.append(1), max_retries=2, log=quiet)
+    with pytest.raises(TimeoutError):
+        failing.run_match(S.defaults(), S.defaults())
+    assert failing.restarts == 2
+
+    class BadParams:
+        def run_match(self, left, right):
+            raise ValueError("invalid parameters")
+
+    with pytest.raises(ValueError):  # 設定ミスはサーバーを再起動しても直らないのでやり直さない
+        RecoveringMatchRunner(BadParams(), lambda: pytest.fail("must not restart"), log=quiet).run_match({}, {})
+    with pytest.raises(ValueError):
+        RecoveringMatchRunner(inner, lambda: None, max_retries=0)
+
+
+def test_command_server_restarter_waits_until_monitor_is_ready():
+    calls, probes = [], iter([False, False, True])
+    restart = command_server_restarter(
+        ["make", "server-fast-detached"], "h", 3200,
+        run=lambda cmd, **kw: calls.append((cmd, kw["check"])), ready=lambda h, p: next(probes), sleep=lambda _: None,
+    )
+    restart()
+    assert calls == [(["make", "server-fast-detached"], True)]
+    never = command_server_restarter(["x"], "h", 1, timeout=0.0, run=lambda *a, **k: None,
+                                     ready=lambda h, p: False, sleep=lambda _: None)
+    with pytest.raises(TimeoutError):
+        never()
+
+
+def test_cli_recovery_options_wrap_the_runner():
+    from tactics.run_tactics import _runner
+
+    p = build_parser()
+    a = p.parse_args(["optimize", "--repeats", "2", "--resume", "--restart-server-cmd", "make server-fast-detached",
+                      "--match-retries", "3"])
+    assert (a.repeats, a.resume, a.match_retries) == (2, True, 3)
+    wrapped = _runner(a)
+    assert isinstance(wrapped, RecoveringMatchRunner) and wrapped.max_retries == 3
+    assert isinstance(_runner(p.parse_args(["compare"])), ServerMatchRunner)
 
 
 def test_goal_restart_only_waits_for_clock_after_kickoff(monkeypatch):
