@@ -200,37 +200,45 @@ def test_placement_wait_is_bounded_even_if_frames_keep_arriving(monkeypatch):
     assert client.i < 5  # 期限切れで打ち切り、残りのフレームを消費しない
 
 
-class GarbledClient(FakeClient):
-    """配置反映後 `ok_frames` フレームで受信が崩れ、時刻・選手の読めないフレームだけが届き続ける。"""
+class StalledClient(FakeClient):
+    """配置反映後 `ok_frames` フレームでシミュレーション時刻が止まり、以後もフレームだけは届き続ける。
+    `readable=False` なら時刻・選手の読めないフレームが届く。"""
 
-    def __init__(self, script, ok_frames):
+    def __init__(self, script, ok_frames, readable=True):
         super().__init__(script)
-        self.ok_frames = ok_frames
+        self.ok_frames, self.readable = ok_frames, readable
+        self.tracker.play_mode = "PlayOn"
 
     def poll(self, timeout=None):
         if self.i < self.ok_frames:
             return super().poll(timeout)
         self.i += 1
-        self.tracker.time, self.tracker._agents = None, []
-        return self.tracker
+        if not self.readable:
+            self.tracker.time, self.tracker._agents = None, []
+        return self.tracker  # readable なら時刻・位置は直前のまま
 
 
-def test_observation_is_bounded_by_wall_clock_when_frames_become_unreadable(monkeypatch):
+@pytest.mark.parametrize("readable", [True, False])
+def test_observation_is_bounded_by_wall_clock_when_sim_time_stops(monkeypatch, readable):
     clock = iter(range(0, 10_000, 5))
     monkeypatch.setattr("cmaes.episodes.time.monotonic", lambda: float(next(clock)))
-    client = GarbledClient(script([0.38] * 3), ok_frames=3)
+    client = StalledClient(script([0.38] * 3), ok_frames=3, readable=readable)
     runner = make_runner(client, [], observe_time_factor=2.0, observe_margin=30.0)
 
-    with pytest.raises(RuntimeError, match="wall-clock"):
+    with pytest.raises(RuntimeError, match="wall-clock") as err:
         runner.run("walk", {}, walk_should_stop, episode_sec=15.0)
 
     assert client.i < 30  # 15×2+30=60 秒相当で打ち切る（ハングしない）
+    # 原因を追えるよう、進んだシミュレーション時間と試合状態を添える
+    assert "sim elapsed 1.00s" in str(err.value) and "play mode PlayOn" in str(err.value)
+    if readable:
+        assert "server time 101.0" in str(err.value)
 
 
-def test_garbled_episode_is_retried_after_server_restart(monkeypatch):
+def test_stalled_episode_is_retried_after_server_restart(monkeypatch):
     clock = iter(range(0, 100_000, 5))
     monkeypatch.setattr("cmaes.episodes.time.monotonic", lambda: float(next(clock)))
-    clients = iter([GarbledClient(script([0.38] * 3), ok_frames=3), FakeClient(script([0.38] * 10))])
+    clients = iter([StalledClient(script([0.38] * 3), ok_frames=3), FakeClient(script([0.38] * 10))])
     current = {}
 
     def factory():
