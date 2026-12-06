@@ -52,12 +52,12 @@ flowchart TD
 
 | 手法・要素 | ひとことで言うと | 担当している対象 | 詳細メモ |
 | --- | --- | --- | --- |
-| **CMA-ES** | 多数の設定値候補を競わせて生き残らせる**「オーディション」** | 歩行・キック・起き上がりの数値パラメータ、戦術 18 係数 | [cmaes.md](./learning/cmaes.md) |
-| **PPO** | 20ms ごとの失敗・成功から神経回路を直す**「個人レッスン」** | 毎サイクルの関節微調整（バランス維持・高速化） | [ppo-onnx.md](./learning/ppo-onnx.md) |
-| **残差 RL** | 従来の計算式（土台）＋ AI の微調整の**「二人三脚」** | 解析的 IK 歩行の上に ±15° の補正を重ねる仕組み | [ppo-onnx.md](./learning/ppo-onnx.md) |
-| **ONNX** | Python で育てた脳みそを C# へ運ぶ**「共通カートリッジ」** | 学習済みモデルファイル（`walk_policy.onnx`） | [ppo-onnx.md](./learning/ppo-onnx.md) |
-| **FatProxy** | 転倒や関節計算を省いた超高速の**「戦術用紅白戦」** | 18 個の戦術パラメータ（パス・シュート・陣形）探索 | [tactics-fatproxy.md](./learning/tactics-fatproxy.md) |
-| **Benchmark** | 学習前後を同じ条件で自動対戦させる**「実力テスト」** | 3vs3 / 11vs11 の自動 A/B 比較 | [benchmark.md](./learning/benchmark.md) |
+| **CMA-ES** | 多数の設定値候補を競わせて生き残らせる「**オーディション**」 | 歩行・キック・起き上がりの数値パラメータ、戦術 18 係数 | [cmaes.md](./learning/cmaes.md) |
+| **PPO** | 20ms ごとの失敗・成功から神経回路を直す「**個人レッスン**」 | 毎サイクルの関節微調整（バランス維持・高速化） | [ppo-onnx.md](./learning/ppo-onnx.md) |
+| **残差 RL** | 従来の計算式（土台）＋ AI の微調整の「**二人三脚**」 | 解析的 IK 歩行の上に ±15° の補正を重ねる仕組み | [ppo-onnx.md](./learning/ppo-onnx.md) |
+| **ONNX** | Python で育てた脳みそを C# へ運ぶ「**共通カートリッジ**」 | 学習済みモデルファイル（`walk_policy.onnx`） | [ppo-onnx.md](./learning/ppo-onnx.md) |
+| **FatProxy** | 転倒や関節計算を省いた超高速の「**戦術用紅白戦**」 | 18 個の戦術パラメータ（パス・シュート・陣形）探索 | [tactics-fatproxy.md](./learning/tactics-fatproxy.md) |
+| **Benchmark** | 学習前後を同じ条件で自動対戦させる「**実力テスト**」 | 3vs3 / 11vs11 の自動 A/B 比較 | [benchmark.md](./learning/benchmark.md) |
 
 ---
 
