@@ -158,7 +158,8 @@ make agent AGENT_ARGS="--soccer --walk-onnx presets/rl/walk_policy.onnx --walk-p
 | --- | --- | --- |
 | **歩行（PPO + 残差 ONNX）** | `presets/rl/walk_policy.onnx`（type 0）は直進で 15 秒 **平均 6.02 m・無転倒（5/5）** を達成（CMA-ES IK 単体 4.14 m 比 +45%） | `--command-mode forward` 学習のため、**停止指令時の前進ドリフト（+0.89 m）** と **横ブレ（最大 1.15 m）** が残る。全方位（`omni`）の継続学習と 11vs11 の異種タイプ（Type 0〜3）検証を経て試合の標準へ昇格させる |
 | **起き上がり（CMA-ES）** | `presets/cmaes/getup_type0.json` でうつ伏せ 12/12・仰向け 8/8 安定復帰を達成 | 異種タイプ（Type 1〜4）への横展開 |
-| **キック（CMA-ES）** | 初版 `kick_type0.json` はあるが、その場からの静止キック（`--kick-test`）で右に倒れやすい課題が判明 | Issue #59 で整備した試験モード・外れ値検出・サーバー時刻リセット対策を用いた**転ばないキックの再学習** |
+| **歩行（CMA-ES IK）** | Issue #59 の再学習（v3）で `presets/cmaes/walk_type0.json` を更新（16 試行平均 `4.12 → 4.26`、横ずれ `0.18 → 0.10 m`、転倒 0/16） | 3vs3 では旧プリセットと明確な差が出ていない |
+| **キック（CMA-ES）** | `kick_type0.json` は据え置き。v3 再学習でも既定値比で有意差がなく、静止キック（`--kick-test`）は全試行で転倒した | 転ばないキックの獲得にはキーフレーム構造自体の見直しが必要（当面は既定値を推奨） |
 | **戦術（FatProxy）** | 3vs3 で 18 パラメータを最適化するパイプライン・クラッシュ復旧まで構築済み | 3vs3 での得点力向上（0-0 打開）、および将来的には戦況に応じた動的戦術切り替えの検討 |
 
 ---
@@ -169,7 +170,7 @@ make agent AGENT_ARGS="--soccer --walk-onnx presets/rl/walk_policy.onnx --walk-p
 
 | ドキュメント | 内容 |
 | --- | --- |
-| [基本動作の CMA-ES 最適化](./learning/cmaes.md) | `presets/cmaes/`、Issue #49・#59 の評価改善（キック試験・両方向起き上がり・外れ値検出・時刻停止対策） |
+| [基本動作の CMA-ES 最適化](./learning/cmaes.md) | `presets/cmaes/`、Issue #49・#59 の評価改善（キック試験・両方向起き上がり・外れ値検出・時刻停止対策）と v3 再学習（歩行更新） |
 | [PPO + ONNX 歩行パイプライン](./learning/ppo-onnx.md) | `src/tools/rl/`、45 次元観測 / 22 次元行動の契約、位相・鏡映・残差 RL、`presets/rl/walk_policy.onnx` 評価結果 |
 | [FatProxy 戦術・フォーメーション最適化](./learning/tactics-fatproxy.md) | `src/tools/tactics/`、18 パラメータの定義、ビルトイン `FatProxyBridge` の仕様、自己対戦とクラッシュ復旧 |
 | [自動ベンチマーク・試合評価ランナー](./learning/benchmark.md) | `src/tools/benchmark/`、`make benchmark` の使い方と 3vs3 / 11vs11 の A/B 比較 |

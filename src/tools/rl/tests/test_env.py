@@ -415,7 +415,7 @@ def test_ik_walk_uses_the_walk_params_file():
 
     preset = Path(__file__).resolve().parents[4] / "presets" / "cmaes" / "walk_type0.json"
     env, _ = make_mode_env("ik_walk", walk_params_path=preset)
-    assert env._ik_base.params.step_period == pytest.approx(0.22048359958053032)
+    assert env._ik_base.params.step_period == pytest.approx(0.22)
 
 
 @pytest.mark.parametrize(
