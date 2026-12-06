@@ -3,7 +3,7 @@
     make tactics-cmaes TACTICS_ARGS="--generations 10 --opponent-mode selfplay --swap-sides"
     make tactics-compare TACTICS_ARGS="--left-params runs/tactics/best_params.json --matches 4"
 
-事前に `make agent-build` で .NET エージェントをビルドし、`make server-fast` でサーバーを起動しておく。
+事前に `make agent-build` でエージェントをビルドし、`make server-fast` でサーバーを起動しておく。
 最良 JSON はそのまま `Rcss3d.Agent --tactics-params` へ渡せる。
 """
 

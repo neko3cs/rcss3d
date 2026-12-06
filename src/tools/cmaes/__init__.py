@@ -1,7 +1,7 @@
 """既存の歩行・キック・起き上がりスキルの連続パラメータを CMA-ES で最適化するツール群。
 
 構成: `space`（探索空間・[0, 1] 正規化・JSON）、`seeds`（初期点）、`evaluators`（評価関数・エピソード評価器）、
-`start`（初期配置とそのばらつき）、`episodes`（モニターポート + .NET エージェントによる実機エピソード）、
+`start`（初期配置とそのばらつき）、`episodes`（モニターポート + エージェントによる実機エピソード）、
 `parallel`（複数サーバーでの並列評価・サーバー異常時の復旧）、`optimizer`（CMA-ES ランナー）、
 `run_cmaes`（学習 CLI）、`reeval_cmaes`（候補の再評価 CLI）。パラメータ JSON のキーは .NET 側 `SkillParameterFiles` の camelCase と一致する。
 """

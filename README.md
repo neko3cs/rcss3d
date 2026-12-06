@@ -10,7 +10,7 @@ RoboCup Soccer Simulation 3D（SimSpark / `rcssserver3d`）の実験場リポジ
 | [RCSS3D 概要・最新トレンド](docs/overview.md) | リーグの意義・仕組み・最近の流行（DRL / MuJoCo 移行 / 強豪チーム・国内動向） |
 | [エージェント共通仕様書](docs/specification.md) | 通信プロトコル・関節仕様・機能一覧・ステートマシン図・実装ロードマップ |
 | [王道アーキテクチャ設計](docs/architecture.md) | 6 層設計（パッケージ図・クラス図・アクティビティ図・シーケンス図） |
-| [環境構築・実行手順](docs/setup.md) | Docker / RoboViz / .NET 11 エージェントのセットアップ・実行手順 |
+| [環境構築・実行手順](docs/setup.md) | Docker / RoboViz / エージェントのセットアップ・実行手順 |
 | [RoboViz の使い方](docs/roboviz.md) | 起動方法・ポート `3200` 設定・ショートカット一覧 |
 | [ベースコード比較](docs/base-codebases.md) | Python / C++ / Java の代表的な公開ベースコード比較 |
 | [学習手法・ツール調査](docs/learning.md) | 学習項目・アルゴリズム（CMA-ES / PPO / MARL）・ツール・.NET 組み込み方針 |
@@ -24,7 +24,7 @@ RoboCup Soccer Simulation 3D（SimSpark / `rcssserver3d`）の実験場リポジ
 ├── docs/             # セットアップ手順・ツール使い方・調査ドキュメント
 ├── thesis/           # 実験レポート（LaTeX 等）
 └── src/
-    ├── agents/       # .NET 11 エージェント実装（Rcss3d.Agent）
+    ├── agents/       # エージェント実装（Rcss3d.Agent）
     ├── server/       # シミュレータサーバー・サンプルエージェント用 Docker Compose
     └── tools/        # 関連ツール・解析スクリプト
 ```
@@ -47,7 +47,7 @@ make server
 make roboviz
 ```
 
-### 3. .NET 11 エージェントを起動
+### 3. エージェントを起動
 
 別ターミナルで以下を実行します（`src/agents/Rcss3d.Agent`）。
 

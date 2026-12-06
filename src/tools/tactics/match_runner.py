@@ -1,4 +1,4 @@
-"""試合実行ランナー: 2 チームの .NET エージェントを rcssserver3d（＋ビルトイン FatProxy）で対戦させ、メトリクスを返す。"""
+"""試合実行ランナー: 2 チームのエージェントを rcssserver3d（＋ビルトイン FatProxy）で対戦させ、メトリクスを返す。"""
 
 from __future__ import annotations
 
