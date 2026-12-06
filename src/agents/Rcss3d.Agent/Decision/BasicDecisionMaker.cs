@@ -131,7 +131,10 @@ public sealed class BasicDecisionMaker : IDecisionMaker
                 _ => stance,
             };
         }
-        _uprightSince ??= world.ServerTime;
+        if (_uprightSince is null || world.ServerTime < _uprightSince.Value)
+        {
+            _uprightSince = world.ServerTime;
+        }
         return !_kickTestDone && world.ServerTime - _uprightSince.Value >= KickTestDelaySeconds ? kick : stance;
     }
 }

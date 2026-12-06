@@ -64,6 +64,9 @@ class MonitorEpisodeRunner:
     # 配置反映後の観測にかけてよい実時間 = episode_sec × observe_time_factor + observe_margin（秒）
     observe_time_factor: float = 2.0
     observe_margin: float = 30.0
+    # 配置反映後、フレームが `stall_frames` 個以上・実時間 `stall_sec` 秒以上届いてもサーバー時刻が進まなければ時刻停止とみなす
+    stall_frames: int = 30
+    stall_sec: float = 2.0
 
     def _client(self) -> MonitorClient:
         if self.client_factory is not None:
@@ -135,6 +138,9 @@ class MonitorEpisodeRunner:
 
     def _observe(self, client, task, stop, episode_sec, xy, yaw, ball) -> EpisodeTrace:
         client.wait_until(self._is_present, self.connect_timeout)
+        # 高速モードのサーバーは累積時刻が上限（RuleHalfTime）に達すると GameOver / BeforeKickOff で時刻が止まるため、
+        # 毎エピソード 0 へ戻してから PlayOn にする
+        client.set_time(0.0)
         client.set_play_mode("PlayOn")
         client.set_agent(self.unum, "Left", (xy[0], xy[1], 0.4), rot=yaw)
         client.set_ball(ball)
@@ -143,6 +149,9 @@ class MonitorEpisodeRunner:
         # 配置コマンド反映前に届く（キュー済み・生成済みの）フレームを samples[0] にしないよう、反映を待つ上限
         place_deadline = time.monotonic() + self.connect_timeout
         observe_deadline: float | None = None
+        last_now: float | None = None
+        last_progress = 0.0
+        same_frames = 0
         while True:
             try:
                 tracker = client.poll(self.poll_timeout)
@@ -165,10 +174,25 @@ class MonitorEpisodeRunner:
                     continue
                 t0 = now
                 observe_deadline = time.monotonic() + episode_sec * self.observe_time_factor + self.observe_margin
+                last_now, last_progress, same_frames = now, time.monotonic(), 0
+            elif now != last_now:
+                last_now, last_progress, same_frames = now, time.monotonic(), 0
+            else:
+                same_frames += 1
+                if same_frames >= self.stall_frames and time.monotonic() - last_progress >= self.stall_sec:
+                    raise RuntimeError(self._stall_message(samples, tracker, same_frames))
             samples.append(Sample(now - t0, me.pos, me.yaw_deg, tracker.ball_position()))
             if now - t0 >= episode_sec or stop(samples):
                 break
         return EpisodeTrace(tuple(samples), episode_sec)
+
+    def _stall_message(self, samples: Sequence[Sample], tracker: MonitorTracker, frames: int) -> str:
+        """サーバー時刻の停止（累積時間の上限到達による GameOver 等）を追えるよう、止まった時刻と試合状態を添える。"""
+        elapsed = f"{samples[-1].t:.2f}s" if samples else "n/a"
+        return (
+            f"server time stalled at {tracker.time} for {frames} frames / {self.stall_sec}s+ of wall-clock time"
+            f" ({len(samples)} samples, sim elapsed {elapsed}, play mode {getattr(tracker, 'play_mode', None)})"
+        )
 
     def _overrun_message(self, episode_sec: float, samples: Sequence[Sample], tracker: MonitorTracker) -> str:
         """実時間の上限超過の原因を追えるよう、進んだシミュレーション時間・最終時刻・試合状態を添える。"""

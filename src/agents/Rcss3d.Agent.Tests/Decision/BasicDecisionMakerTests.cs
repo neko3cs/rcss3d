@@ -177,6 +177,18 @@ public static class BasicDecisionMakerTests
         }
 
         [Fact]
+        public void サーバー時刻が巻き戻ったら直立の待ち時間を数え直す()
+        {
+            var decision = KickTestDecision();
+            var upright = UprightBody();
+
+            decision.SelectSkill(World(15.0), upright).ShouldBeSameAs(decision.Stance);
+            decision.SelectSkill(World(0.0), upright).ShouldBeSameAs(decision.Stance);
+            decision.SelectSkill(World(BasicDecisionMaker.KickTestDelaySeconds - 0.02), upright).ShouldBeSameAs(decision.Stance);
+            decision.SelectSkill(World(BasicDecisionMaker.KickTestDelaySeconds), upright).ShouldBeSameAs(decision.KickTest);
+        }
+
+        [Fact]
         public void キック試験を指定しなければキックと中腰のスキルを持たない()
         {
             var decision = new BasicDecisionMaker(RobotType.Nao());
