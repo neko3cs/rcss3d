@@ -129,6 +129,20 @@ public static class SkillParameterFilesTests
                 }
             }
         }
+
+        [Fact]
+        public void 起き上がりプリセットは既定値に上書きでき検証を通る()
+        {
+            var defaults = new GetUpParameters();
+
+            var result = SkillParameterFiles.Load(PresetPath("getup_type0.json"), defaults);
+
+            result.ShouldNotBe(defaults);
+            result.MidArmPitchDeg.ShouldBe(defaults.MidArmPitchDeg);
+            Should.NotThrow(() => SkillParameterFiles.Validate(result));
+            GetUpMotions.GetUpFront(0, result).ShouldNotBeEmpty();
+            GetUpMotions.GetUpBack(0, result).ShouldNotBeEmpty();
+        }
     }
 
     public class 不正な入力のエラー処理
