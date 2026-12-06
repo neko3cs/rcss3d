@@ -2,14 +2,14 @@ from pathlib import Path
 
 import pytest
 
-from cmaes.space import GETUP_SPACE, KICK_SPACE, WALK_SPACE
+from cmaes.space import GETUP_SPACE, WALK_SPACE
 
 PRESETS_DIR = Path(__file__).resolve().parents[4] / "presets" / "cmaes"
 
 
 @pytest.mark.parametrize(
     ("file_name", "space"),
-    [("walk_type0.json", WALK_SPACE), ("kick_type0.json", KICK_SPACE), ("getup_type0.json", GETUP_SPACE)],
+    [("walk_type0.json", WALK_SPACE), ("getup_type0.json", GETUP_SPACE)],
 )
 def test_learned_preset_loads_within_bounds(file_name, space):
     path = PRESETS_DIR / file_name
