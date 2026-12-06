@@ -7,7 +7,7 @@
 ```bash
 make agent-build && make server-fast
 make cmaes CMAES_ARGS="--task walk --type 0"
-make agent AGENT_ARGS="--soccer --walk-params presets/cmaes/walk_type0.json --kick-params presets/cmaes/kick_type0.json --getup-params presets/cmaes/getup_type0.json"
+make agent AGENT_ARGS="--soccer --walk-params presets/cmaes/walk_type0.json --getup-params presets/cmaes/getup_type0.json"
 ```
 
 ---
@@ -107,11 +107,11 @@ make agent AGENT_ARGS="--soccer --walk-params presets/cmaes/walk_type0.json --ki
 | タスク | 既定値 | 現行プリセット | v3 候補 | 判断 |
 | --- | --- | --- | --- | --- |
 | 歩行 | `1.596 ± 0.087` | `4.115 ± 0.187`（前進 `4.294 m`・横ずれ `0.179 m`） | **`v3_mean0` `4.264 ± 0.146`**（前進 `4.368 m`・横ずれ `0.104 m`・転倒 0/16）。`v3_best` は `3.356` | **`walk_type0.json` を更新**（`4.12 → 4.26`） |
-| キック | `-1.194 ± 1.754`（`2.19 m`・転倒 14/16） | `-1.285 ± 1.339`（`1.53 m`・転倒 12/16） | `v3_best` `-0.447 ± 1.465`（`3.87 m`・転倒 16/16） | 据え置き |
+| キック | `-1.194 ± 1.754`（`2.19 m`・転倒 14/16） | `-1.285 ± 1.339`（`1.53 m`・転倒 12/16） | `v3_best` `-0.447 ± 1.465`（`3.87 m`・転倒 16/16） | **旧 `kick_type0.json` を削除（既定値へ戻す）** |
 | 起き上がり | `3.381`（安定 14/16、前 7/8・後 7/8） | `3.439`（安定 14/16、前 8/8・後 6/8） | `v3_best` `3.900`（安定 14/16、前 7/8・後 7/8、ずれ・揺れは減少） | 据え置き |
 
 - **歩行（採用）**: `v3_mean0`（ラン 0 の分布の中心）は現行比 `+0.149 ± 0.107`（2SE）で有意に改善し、前進距離が伸びて横ずれも減りました。`v3_best` は `3.356` で探索中の運のよい 1 個体への過学習と判断し、これまでどおり分布の中心を採用します。
-- **キック（据え置き）**: 既定値比 `+0.747 ± 1.134`（2SE）で有意差なし、`v3_best` は 16/16 で転倒しました。現行プリセットは旧 `--soccer` 評価ではキックが実行されなかったため、新しい `--kick-test` では既定値を下回ります。**既定値の利用を推奨**します。転倒しないキックにはキーフレーム構造そのものの見直しが必要です。
+- **キック（不採用・旧プリセット削除）**: 既定値比 `+0.747 ± 1.134`（2SE）で有意差なし、`v3_best` は 16/16 で転倒しました。旧 `kick_type0.json` は `--soccer` 評価でキックが実行されていなかった時代の産物であり、新しい `--kick-test` でも既定値を下回ったため削除し、既定値へ戻しています。転倒しないキックにはキーフレーム構造そのものの見直しが必要です。
 - **起き上がり（据え置き）**: 既定値比 `+0.519 ± 4.962`（2SE）で有意差なし。評価のばらつき（安定 14/16、失敗は `-20`）が大きく、現行の `getup_type0.json` を維持します。
 
 ### 3vs3 ベンチマーク（2×45 秒 × 10 試合、左右入れ替えあり）
@@ -157,6 +157,6 @@ make cmaes CMAES_ARGS="--task kick --type 0 --popsize 11 --generations 100 --res
 - `make cmaes-reeval` は、全候補を同じシード列（同じ初期配置列）で各 N 回試行し、平均・標準偏差・範囲と、最初の候補（基準）との対応のある差を出します（差の平均が標準誤差の 2 倍を超えた候補に `*` が付きます）。
 
 ```bash
-make cmaes-reeval CMAES_ARGS="--task kick --type 0 --episodes 10 --start-noise-xy 0.05 --start-noise-yaw 5 --servers 4 \
-  --candidate default --candidate preset=presets/cmaes/kick_type0.json --candidate mean=runs/cmaes/kick/mean_params_run0.json"
+make cmaes-reeval CMAES_ARGS="--task walk --type 0 --episodes 16 --servers 4 \
+  --candidate default --candidate preset=presets/cmaes/walk_type0.json --candidate mean=runs/cmaes/walk/mean_params_run0.json"
 ```

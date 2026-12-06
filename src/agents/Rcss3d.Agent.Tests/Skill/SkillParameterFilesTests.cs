@@ -111,26 +111,6 @@ public static class SkillParameterFilesTests
         }
 
         [Fact]
-        public void キックプリセットはtype0の既定値に上書きでき検証を通る()
-        {
-            var defaults = KickParameters.ForRobotType(0);
-
-            var result = SkillParameterFiles.Load(PresetPath("kick_type0.json"), defaults);
-
-            result.ShouldNotBe(defaults);
-            result.PrepareTime.ShouldBe(defaults.PrepareTime);
-            Should.NotThrow(() => SkillParameterFiles.Validate(result));
-            var robot = RobotType.Nao(0);
-            foreach (var slot in KickMotions.BasicKick(0, result))
-            {
-                foreach (var (joint, angle) in slot.Targets)
-                {
-                    angle.ShouldBeInRange(robot.FindJoint(joint)!.Min, robot.FindJoint(joint)!.Max, joint);
-                }
-            }
-        }
-
-        [Fact]
         public void 起き上がりプリセットは既定値に上書きでき検証を通る()
         {
             var defaults = new GetUpParameters();
