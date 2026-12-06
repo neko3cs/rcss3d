@@ -3,7 +3,7 @@
     uv run --project src/tools --group cmaes python src/tools/cmaes/run_cmaes.py --task walk --generations 20
     cd src/tools && python -m cmaes.run_cmaes --task kick --init-mode rough
 
-事前に `make agent-build` で .NET エージェントをビルドし、`make server-fast` で高速モードのサーバーを起動しておく。
+事前に `make agent-build` でエージェントをビルドし、`make server-fast` で高速モードのサーバーを起動しておく。
 `--servers N` を付けると高速モードのコンテナを N 台起動して並列に評価する（起動済みサーバーは不要。要 docker）。
 最良パラメータ JSON はそのまま `Rcss3d.Agent --walk-params|--kick-params|--getup-params` へ渡せる。
 """

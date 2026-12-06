@@ -1,6 +1,6 @@
 # 環境構築・実行手順（macOS / Windows）
 
-Apple Silicon Mac および Windows 上で **SimSpark (`rcssserver3d`)**、**RoboViz**、および **.NET エージェント（`src/agents/Rcss3d.Agent`）** をビルド・実行するための手順です。
+Apple Silicon Mac および Windows 上で **SimSpark (`rcssserver3d`)**、**RoboViz**、および **エージェント（`src/agents/Rcss3d.Agent`）** をビルド・実行するための手順です。
 
 ## 前提ツール
 
@@ -79,7 +79,7 @@ make stop     # コンテナを停止・削除
 
 ---
 
-## 3. .NET エージェント（`src/agents/Rcss3d.Agent`）
+## 3. エージェント（`src/agents/Rcss3d.Agent`）
 
 ### ビルドとテスト
 
