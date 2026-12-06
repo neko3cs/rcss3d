@@ -1,10 +1,13 @@
 """MonitorEpisodeRunner を、サーバー・エージェントなしの偽クライアント／偽プロセスで検証する。"""
 
+import dataclasses
+import math
 from pathlib import Path
 
 import pytest
 
 from cmaes.episodes import MonitorEpisodeRunner
+from cmaes.start import KICK_BALL_OFFSET, StartPose, default_start, kick_start
 from cmaes.evaluators import create_evaluator, walk_should_stop
 from cmaes.parallel import RecoveringRunner
 from monitor.tracker import AgentState
@@ -131,7 +134,7 @@ def test_end_to_end_with_evaluator_scores_fall_lower_than_stable_walk():
 
 
 def test_server_stall_returns_partial_trace_instead_of_raising():
-    client = FakeClient(script([0.38, 0.38], x0=-0.6))
+    client = FakeClient(script([0.38, 0.38], x0=-0.17))
     trace = make_runner(client, []).run("kick", {}, walk_should_stop, episode_sec=10.0)
     assert len(trace.samples) == 2
 
@@ -145,7 +148,7 @@ def test_params_file_contains_only_given_keys_and_is_removed_after_episode():
         seen["path"] = path
         return FakeProc()
 
-    runner = MonitorEpisodeRunner(spawn=spawn, client_factory=lambda: FakeClient(script([0.38, 0.38], x0=-0.6)))
+    runner = MonitorEpisodeRunner(spawn=spawn, client_factory=lambda: FakeClient(script([0.38, 0.38], x0=-0.17)))
     runner.run("kick", {"gain": 0.6}, walk_should_stop, episode_sec=1.0)
 
     assert '"gain": 0.6' in seen["text"] and "leanTime" not in seen["text"]
@@ -158,7 +161,35 @@ def test_build_command_per_task_and_robot_type():
     assert getup[getup.index("--getup-params") + 1] == "g.json"
     assert getup[getup.index("--fall-test") + 1] == "front"
     assert getup[getup.index("--type") + 1] == "4" and getup[getup.index("--port") + 1] == "3101"
-    assert "--soccer" in r.build_command("kick", Path("k.json"))
+    kick = r.build_command("kick", Path("k.json"))
+    assert kick[kick.index("--kick-test") + 1] == "basic" and "--soccer" not in kick
+
+
+def test_build_command_uses_the_fall_direction_of_the_start_pose_for_getup_only():
+    r = MonitorEpisodeRunner(agent_command=["a"])
+    back = dataclasses.replace(default_start("getup"), fall="back")
+    getup = r.build_command("getup", Path("g.json"), back)
+    assert getup[getup.index("--fall-test") + 1] == "back" and getup.count("--fall-test") == 1
+    assert "--fall-test" not in r.build_command("walk", Path("w.json"), dataclasses.replace(default_start("walk"), fall="back"))
+
+
+def test_kick_start_puts_the_ball_in_front_of_the_right_foot():
+    # SoccerDecisionMaker.KickBallOffset = (0.17, -0.08)。蹴れる範囲は前方 0.10〜0.28 m・左 -0.15〜0 m
+    assert default_start("kick") == StartPose((-0.17, 0.08), 0.0, (0.0, 0.0, 0.042))
+    pose = kick_start((1.0, 2.0, 0.042), 90.0)
+    yaw = math.radians(pose.yaw_deg)
+    dx, dy = 1.0 - pose.xy[0], 2.0 - pose.xy[1]
+    fwd, left = dx * math.cos(yaw) + dy * math.sin(yaw), -dx * math.sin(yaw) + dy * math.cos(yaw)
+    assert (fwd, left) == pytest.approx(KICK_BALL_OFFSET)
+    assert 0.10 <= KICK_BALL_OFFSET[0] <= 0.28 and -0.15 <= KICK_BALL_OFFSET[1] <= 0.0
+
+
+def test_runner_passes_the_fall_direction_to_the_agent_command():
+    procs = []
+    client = FakeClient(script([0.38, 0.38]))
+    pose = StartPose((-3.0, 0.0), 0.0, (3.0, 3.0, 0.042), fall="back")
+    make_runner(client, procs).run("getup", {}, walk_should_stop, episode_sec=0.5, start=pose)
+    assert procs[0].cmd[procs[0].cmd.index("--fall-test") + 1] == "back"
 
 
 def test_stale_pre_placement_frames_are_skipped_and_t0_starts_at_placed_frame():

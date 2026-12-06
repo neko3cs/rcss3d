@@ -9,6 +9,7 @@ from cmaes.evaluators import (
     Sample,
     WalkWeights,
     create_evaluator,
+    make_kick_should_stop,
     make_getup_should_stop,
     score_getup,
     score_kick,
@@ -105,6 +106,22 @@ def test_kick_fall_before_the_kick_is_not_blamed_on_the_kick_phase():
     # 蹴る前に転倒 → 蹴り後の転倒ペナルティ対象外（ボールは蹴られたので距離は評価）
     r = score_kick(trace(kick_samples(kick_at=4.0, fall_at=1.0)))
     assert r.metrics["fell"] is True  # 蹴り後も倒れたまま
+
+
+def test_kick_stop_waits_for_the_ball_to_settle_even_after_a_fall():
+    stop = make_kick_should_stop()
+
+    def ball_at(t, x, z=0.38):
+        return Sample(t, (-0.17, 0.08, z), 0.0, (x, 0.0, 0.042))
+
+    assert not stop([])
+    assert stop([ball_at(0.0, 0.0), ball_at(0.5, 0.0, z=0.1)])  # 蹴る前の転倒は打ち切る
+    assert not stop([ball_at(0.0, 0.0), ball_at(0.5, 0.0)])
+    rolling = [ball_at(0.0, 0.0), ball_at(2.0, 0.5, z=0.1), ball_at(2.3, 1.0, z=0.1), ball_at(2.6, 1.4, z=0.1)]
+    assert not stop(rolling)  # 蹴った後の転倒では打ち切らず、転がっている間は観測を続ける
+    settled = [*rolling, ball_at(2.8, 1.6, z=0.1), ball_at(3.0, 1.605, z=0.1), ball_at(3.3, 1.605, z=0.1)]
+    assert stop(settled)
+    assert not stop([ball_at(0.0, 0.0), ball_at(0.1, 0.5), ball_at(0.3, 0.5)])  # 静止の判定には settle_sec 分の観測が要る
 
 
 def test_kick_miss():

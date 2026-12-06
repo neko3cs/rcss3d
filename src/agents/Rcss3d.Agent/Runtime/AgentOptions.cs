@@ -59,6 +59,12 @@ public sealed record AgentOptions
     /// </summary>
     public bool FatProxy { get; init; }
 
+    /// <summary>
+    /// キック試験（<c>--kick-test</c>）で 1 回だけ蹴るキックの種類（<c>basic</c>/<c>power-shot</c>/<c>pass</c>）。<c>null</c> なら無効。
+    /// 直立が安定したらその場で 1 回蹴り、それ以外は中腰で立ち続ける（CMA-ES のキック評価用）。
+    /// </summary>
+    public KickKind? KickTest { get; init; }
+
     /// <summary>歩行パラメータ JSON のパス（<c>--walk-params</c>）。<c>null</c> なら既定値。</summary>
     public string? WalkParamsPath { get; init; }
 
@@ -82,7 +88,7 @@ public sealed record AgentOptions
 
     /// <summary>使い方の表示文字列。</summary>
     public const string Usage =
-        "Usage: Rcss3d.Agent [--host <host>] [--port <port>] [--team <name>] [--unum <1-11>] [--type <0-4>] [--beam <x> <y> <rot>] [--no-draw] [--draw-host <host>] [--draw-port <port>] [--fall-test <front|back|left|right>] [--head-track] [--walk <forward> <sideways> <turn>] [--soccer] [--fat-proxy] [--walk-params <path>] [--walk-onnx <path>] [--kick-params <path>] [--getup-params <path>] [--tactics-params <path>] [--dump-default-params <walk|kick|getup|tactics>]";
+        "Usage: Rcss3d.Agent [--host <host>] [--port <port>] [--team <name>] [--unum <1-11>] [--type <0-4>] [--beam <x> <y> <rot>] [--no-draw] [--draw-host <host>] [--draw-port <port>] [--fall-test <front|back|left|right>] [--kick-test <basic|power-shot|pass>] [--head-track] [--walk <forward> <sideways> <turn>] [--soccer] [--fat-proxy] [--walk-params <path>] [--walk-onnx <path>] [--kick-params <path>] [--getup-params <path>] [--tactics-params <path>] [--dump-default-params <walk|kick|getup|tactics>]";
 
     /// <summary>コマンドライン引数を解析する。</summary>
     /// <exception cref="ArgumentException">未知のオプション、値の欠落、または範囲外・不正な値。</exception>
@@ -104,6 +110,7 @@ public sealed record AgentOptions
                 "--draw-host" => options with { DrawHost = ValidateHost(Next(), "--draw-host") },
                 "--draw-port" => options with { DrawPort = ParseInt(Next(), 1, 65535, "--draw-port") },
                 "--fall-test" => options with { FallTest = ValidateFallTest(Next()) },
+                "--kick-test" => options with { KickTest = ParseKickTest(Next()) },
                 "--head-track" => options with { HeadTrack = true },
                 "--soccer" => options with { Soccer = true },
                 "--fat-proxy" => options with { FatProxy = true },
@@ -123,9 +130,16 @@ public sealed record AgentOptions
         return ValidateCombination(options);
     }
 
-    /// <summary>オプション間の整合性を検証する（<c>--walk-onnx</c> は歩行を使うモードでのみ意味があり、FatProxy とは併用できない）。</summary>
+    /// <summary>
+    /// オプション間の整合性を検証する（<c>--kick-test</c> は他の行動モードと併用できず、<c>--walk-onnx</c> は歩行を使うモードでのみ
+    /// 意味があり、FatProxy とは併用できない）。
+    /// </summary>
     private static AgentOptions ValidateCombination(AgentOptions options)
     {
+        if (options.KickTest is not null && (options.Soccer || options.FatProxy || options.Walk is not null || options.FallTest is not null))
+        {
+            throw new ArgumentException("--kick-test cannot be combined with --soccer, --fat-proxy, --walk, or --fall-test.");
+        }
         if (options.WalkOnnxPath is null)
         {
             return options;
@@ -187,6 +201,15 @@ public sealed record AgentOptions
         name.Length > 0 && name.All(c => c is > ' ' and <= '~' and not '(' and not ')')
             ? name
             : throw new ArgumentException("--team must be non-empty printable ASCII without spaces or parentheses.");
+
+    /// <summary>キック試験の種類（<c>basic</c>/<c>power-shot</c>/<c>pass</c>）を解析する。</summary>
+    private static KickKind ParseKickTest(string kind) => kind switch
+    {
+        "basic" => KickKind.Basic,
+        "power-shot" => KickKind.PowerShot,
+        "pass" => KickKind.Pass,
+        _ => throw new ArgumentException("--kick-test must be one of: basic, power-shot, pass."),
+    };
 
     /// <summary>転倒試験の方向が front/back/left/right のいずれかかを検証する。</summary>
     private static string ValidateFallTest(string dir) => dir is "front" or "back" or "left" or "right"
