@@ -38,11 +38,11 @@ RCSS3D のヒューマノイドエージェント（type 0）を対象に、共�
 - **PDF**: [ppo-onnx-report_20261204.pdf](../thesis/ppo-onnx-report/published/ppo-onnx-report_20261204.pdf)
 - **ビルド手順**: [thesis/ppo-onnx-report/README.md](../thesis/ppo-onnx-report/README.md)
 
-NAO モデルを対象に、左右対称性拡張 PPO・歩行位相クロック・解析的逆運動学（IK）歩行への残差学習を組み合わせた二足歩行方策を学習し、ONNX 経由で .NET エージェント（ONNX Runtime）に組み込んだ技術レポートです。  
+NAO モデルを対象に、左右対称性拡張 PPO・歩行位相クロック・解析的逆運動学（IK）歩行への残差学習を組み合わせた二足歩行方策を学習し、ONNX 経由でエージェント（ONNX Runtime）に組み込んだ技術レポートです。  
 各段階の改善、学習速度、歩行性能（前進距離・横ずれ・停止指令）、推論時間の測定条件と結果をまとめています。
 
 - **追試・関連ファイル**:
-  - 学習・評価・.NET 起動の実行例: [appendix.tex](../thesis/ppo-onnx-report/appendix.tex)
+  - 学習・評価・エージェント起動の実行例: [appendix.tex](../thesis/ppo-onnx-report/appendix.tex)
 
 ---
 

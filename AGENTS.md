@@ -7,11 +7,11 @@
 
 ## Commands
 ```bash
-# Build & test .NET 11 agent
+# Build & test agent
 make agent-build
 make agent-test
 
-# Run .NET 11 agent against local rcssserver3d
+# Run agent against local rcssserver3d
 make agent
 make agent AGENT_ARGS="--unum 3 --team MyTeam"
 

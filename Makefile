@@ -55,13 +55,13 @@ roboviz: ## RoboViz (3D ビューア) を起動
 demo-agent: ## SimSpark 同梱の最小デモエージェント (rcssagent3d) を起動
 	$(COMPOSE) --profile demo run --rm demo-agent
 
-agent: ## .NET 11 エージェントを起動
+agent: ## エージェントを起動
 	$(DOTNET) run --project $(AGENT_PROJ) -- $(AGENT_ARGS)
 
-agent-build: ## .NET 11 エージェントをビルド
+agent-build: ## エージェントをビルド
 	$(DOTNET) build $(AGENT_SLN)
 
-agent-test: ## .NET 11 エージェントのテストを実行
+agent-test: ## エージェントのテストを実行
 	cd src/agents && $(DOTNET) test
 
 tools-test: ## Python ツール (src/tools) の単体テストを実行
@@ -101,8 +101,8 @@ rl-fixtures: ## .NET テスト用の極小 ONNX フィクスチャを再生成
 	uv run --project $(TOOLS_PROJ) --group rl python -W ignore $(TOOLS_PROJ)/rl/export_onnx.py --constant 0 --act-dim 3 --out $(ONNX_FIXTURES)/walk_policy_bad_shape.onnx
 	uv run --project $(TOOLS_PROJ) --group rl python -W ignore $(TOOLS_PROJ)/rl/export_onnx.py --constant 0 --base-mode ik_walk --out $(ONNX_FIXTURES)/walk_policy_residual_zero.onnx
 
-team: agent-build ## 1 チーム分（既定 11 体）の .NET 11 エージェントを起動
+team: agent-build ## 1 チーム分（既定 11 体）のエージェントを起動
 	$(LAUNCH_TEAM) --team "$(TEAM)" --players "$(PLAYERS)" $(AGENT_ARGS)
 
-match-11v11: agent-build ## 11vs11（計 22 体）の .NET 11 エージェントを一括起動
+match-11v11: agent-build ## 11vs11（計 22 体）のエージェントを一括起動
 	$(LAUNCH_TEAM) --team "$(TEAM)" --opponent "$(OPPONENT)" --players "$(PLAYERS)" $(AGENT_ARGS)

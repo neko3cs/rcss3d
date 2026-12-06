@@ -1,6 +1,6 @@
 """軽量ビルトイン FatProxy 中継サーバー。
 
-.NET エージェント（`--fat-proxy`）が送る `(proxy dash <fwd> <side> <turn>)` と `(proxy kick <power> <dir> <elev>)` を解釈し、
+エージェント（`--fat-proxy`）が送る `(proxy dash <fwd> <side> <turn>)` と `(proxy kick <power> <dir> <elev>)` を解釈し、
 rcssserver3d のモニターポートの `(agent ...)` / `(ball ...)` コマンドで選手・ボールを動かす。それ以外のエフェクタ
 （`scene` / `init` / `beam` / `say` / `syn`）はエージェントポートへそのまま中継する。
 

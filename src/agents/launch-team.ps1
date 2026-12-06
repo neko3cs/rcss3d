@@ -2,7 +2,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# .NET 11 エージェントを 1 チーム（既定 11 体）または 2 チーム対戦で一括起動する Windows 用ランチャー。
+# エージェントを 1 チーム（既定 11 体）または 2 チーム対戦で一括起動する Windows 用ランチャー。
 # 1 チーム内の異種タイプ制約（MaxRobotTypeCount=7, MinRobotTypesCount=3, MaxSumTwoRobotTypes=9）を満たすよう
 # unum 1..11 に Type 0..3 を配分する。Ctrl+C 終了時に全子プロセスを停止する。
 

@@ -1,7 +1,7 @@
 # 学習手法・ツール調査メモ
 
 RCSS3D（RoboCup 3D Soccer Simulation）エージェントに機械学習・最適化を導入する際の**学習項目・使用ツール／ライブラリ・効果と特徴**をまとめたドキュメントです。  
-本リポジトリの .NET 11 エージェント（6 層アーキテクチャ・`ISkill` 差し替え可能・FatProxy 対応済み）への組み込み方も併せて整理しています。
+本リポジトリのエージェント（6 層アーキテクチャ・`ISkill` 差し替え可能・FatProxy 対応済み）への組み込み方も併せて整理しています。
 
 ---
 
@@ -44,12 +44,12 @@ RCSS3D（RoboCup 3D Soccer Simulation）エージェントに機械学習・最�
 
 ---
 
-## 4. 本リポジトリ（.NET 11 エージェント）への組み込みパターン
+## 4. 本リポジトリのエージェントへの組み込みパターン
 
-学習自体はエコシステムが豊富な **Python（`src/tools/`）** で回し、推論・実行は **既存の .NET 11 エージェント（`src/agents/Rcss3d.Agent`）** に載せるハイブリッド構成が最もクリーンです。
+学習自体はエコシステムが豊富な **Python（`src/tools/`）** で回し、推論・実行は **既存のエージェント（`src/agents/Rcss3d.Agent`）** に載せるハイブリッド構成が最もクリーンです。
 
 1. **パターン A（CMA-ES パラメータ最適化 — 最短で効果が出る）**
-   - Python (`pycma`) が候補パラメータ（例: `WalkParameters` や `KickMotions` の JSON）を生成し、モニターポート `3200` で初期位置をリセットしながら `.NET` エージェントを実行して評価値を集計する。
+   - Python (`pycma`) が候補パラメータ（例: `WalkParameters` や `KickMotions` の JSON）を生成し、モニターポート `3200` で初期位置をリセットしながらエージェントを実行して評価値を集計する。
    - 最適化したパラメータ JSON をそのまま `Rcss3d.Agent` に読み込ませるだけで試合に投入できる。
    - **実装済み（Issue #22）**: 学習は `make cmaes`、学習済みプリセットは `presets/cmaes/`。詳細は下記「4.1 CMA-ES 学習済みプリセット」。
 2. **パターン B（PPO + ONNX スキル — 本格的な DRL スキル導入）**
@@ -174,7 +174,7 @@ make cmaes-reeval CMAES_ARGS="--task kick --type 0 --episodes 10 --start-noise-x
 make server-fast                                        # 高速モードのサーバー
 make rl-train RL_ARGS="--total-timesteps 200000 --export-onnx"   # 学習 → runs/rl/ppo/{model.zip,walk_policy.onnx}
 make rl-eval RL_ARGS="--policy runs/rl/ppo/walk_policy.onnx --episodes 5 --command 1 0 0"   # Python 環境で実機評価
-make agent AGENT_ARGS="--soccer --walk-onnx runs/rl/ppo/walk_policy.onnx"   # .NET エージェントで推論
+make agent AGENT_ARGS="--soccer --walk-onnx runs/rl/ppo/walk_policy.onnx"   # エージェントで推論
 ```
 
 カリキュラム学習の例（フェーズ 1: 前進のみ → フェーズ 2: 全方位で継続学習）:
