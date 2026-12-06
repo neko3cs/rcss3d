@@ -21,10 +21,12 @@ from .evaluators import EpisodeTrace, Sample, StopPredicate
 from .space import get_space
 from .start import StartPose, default_start
 
-# タスク別のエージェント起動引数とパラメータ JSON のオプション名
+# タスク別のエージェント起動引数とパラメータ JSON のオプション名。キックは `--kick-test` で中腰に立ち、
+# 直立が 1.5 s 続いたらその場で 1 回だけ蹴る（サッカーの意思決定による位置合わせのばらつきを評価から除く）。
+# 起き上がりの転倒方向は初期配置（`StartPose.fall`）で上書きできる
 _SCENARIOS: dict[str, tuple[str, list[str]]] = {
     "walk": ("--walk-params", ["--walk", "1", "0", "0"]),
-    "kick": ("--kick-params", ["--soccer"]),
+    "kick": ("--kick-params", ["--kick-test", "basic"]),
     "getup": ("--getup-params", ["--fall-test", "front"]),
 }
 
@@ -68,8 +70,10 @@ class MonitorEpisodeRunner:
             return self.client_factory()
         return MonitorClient(self.host, self.monitor_port)
 
-    def build_command(self, task: str, params_path: Path) -> list[str]:
+    def build_command(self, task: str, params_path: Path, start: StartPose | None = None) -> list[str]:
         option, scenario = _SCENARIOS[task]
+        if task == "getup" and start is not None and start.fall is not None:
+            scenario = ["--fall-test", start.fall]
         cmd = [*self.agent_command, "--host", self.host, "--port", str(self.agent_port),
                "--team", self.team, "--unum", str(self.unum), "--no-draw"]
         if self.robot_type is not None:
@@ -92,7 +96,7 @@ class MonitorEpisodeRunner:
             (px, py), yaw, ball = pose.xy, pose.yaw_deg, pose.ball
             client = self._connect()
             try:
-                proc = self.spawn(self.build_command(task, params_path))
+                proc = self.spawn(self.build_command(task, params_path, pose))
                 try:
                     return self._observe(client, task, stop, episode_sec, (px, py), yaw, ball)
                 finally:

@@ -94,4 +94,95 @@ public static class BasicDecisionMakerTests
             decision.SelectSkill(World(10.0), new BodyModel(RobotType.Nao())).ShouldBeSameAs(decision.Wave);
         }
     }
+
+    public class キック試験指定時は直立が続いたら一度だけ蹴る
+    {
+        /// <summary>キック試験の意思決定器（基本キック）。</summary>
+        private static BasicDecisionMaker KickTestDecision() => new(RobotType.Nao(), kickTest: KickKind.Basic);
+
+        /// <summary>直立した状態でスキルを選び、選ばれたスキルを 1 ステップ実行する。</summary>
+        private static ISkill Step(BasicDecisionMaker decision, double serverTime, BodyModel body)
+        {
+            var world = World(serverTime);
+            var skill = decision.SelectSkill(world, body);
+            skill.Execute(world, body);
+            return skill;
+        }
+
+        [Fact]
+        public void 待ち時間を過ぎるまでは手を振らずに中腰で立つ()
+        {
+            var decision = KickTestDecision();
+            var upright = UprightBody();
+
+            decision.SelectSkill(World(10.0), upright).ShouldBeSameAs(decision.Stance);
+            decision.SelectSkill(World(10.0 + BasicDecisionMaker.KickTestDelaySeconds - 0.02), upright).ShouldBeSameAs(decision.Stance);
+            decision.SelectSkill(World(5.0, "BeforeKickOff"), upright).ShouldBeSameAs(decision.Stance);
+            decision.KickTest!.Name.ShouldBe("KickTest(Basic)");
+        }
+
+        [Fact]
+        public void 待ち時間を過ぎたら指定の種類のキックを選ぶ()
+        {
+            var decision = new BasicDecisionMaker(RobotType.Nao(), kickTest: KickKind.PowerShot);
+            var upright = UprightBody();
+
+            decision.SelectSkill(World(10.0), upright);
+            var kick = decision.SelectSkill(World(10.0 + BasicDecisionMaker.KickTestDelaySeconds), upright);
+
+            kick.ShouldBeSameAs(decision.KickTest);
+            var expected = KickMotions.PowerShot(0);
+            var slots = ((KeyframeSkill)kick).Slots;
+            slots.Select(slot => slot.Duration).ShouldBe(expected.Select(slot => slot.Duration));
+            for (var i = 0; i < expected.Count; i++)
+            {
+                slots[i].Targets.ShouldBe(expected[i].Targets, ignoreOrder: true);
+            }
+        }
+
+        [Fact]
+        public void 蹴り終えるまでキックを選び続け蹴り終えた後は二度と蹴らない()
+        {
+            var decision = KickTestDecision();
+            var upright = UprightBody();
+            var t = 10.0;
+            Step(decision, t, upright);
+            t += BasicDecisionMaker.KickTestDelaySeconds;
+
+            var steps = 0;
+            while (!decision.KickTest!.IsFinished())
+            {
+                Step(decision, t, upright).ShouldBeSameAs(decision.KickTest);
+                t += KeyframeSkill.StepTime;
+                (++steps).ShouldBeLessThan(500);
+            }
+
+            for (var i = 0; i < 200; i++, t += KeyframeSkill.StepTime)
+            {
+                decision.SelectSkill(World(t), upright).ShouldBeSameAs(decision.Stance);
+            }
+        }
+
+        [Fact]
+        public void 蹴る前に倒れたら起き上がり直立の待ち時間を数え直す()
+        {
+            var decision = KickTestDecision();
+            var upright = UprightBody();
+
+            decision.SelectSkill(World(10.0), upright).ShouldBeSameAs(decision.Stance);
+            decision.SelectSkill(World(11.0), FallenBackBody()).ShouldBeSameAs(decision.GetUpBack);
+            decision.SelectSkill(World(12.0), upright).ShouldBeSameAs(decision.Stance);
+            decision.SelectSkill(World(12.0 + BasicDecisionMaker.KickTestDelaySeconds - 0.02), upright).ShouldBeSameAs(decision.Stance);
+            decision.SelectSkill(World(12.0 + BasicDecisionMaker.KickTestDelaySeconds), upright).ShouldBeSameAs(decision.KickTest);
+        }
+
+        [Fact]
+        public void キック試験を指定しなければキックと中腰のスキルを持たない()
+        {
+            var decision = new BasicDecisionMaker(RobotType.Nao());
+
+            decision.KickTest.ShouldBeNull();
+            decision.Stance.ShouldBeNull();
+        }
+    }
 }

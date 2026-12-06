@@ -24,7 +24,8 @@ STAND = 0.38
 
 
 def walk_trace(forward=1.0):
-    return EpisodeTrace((Sample(0.0, (-3.0, 0.0, STAND)), Sample(1.0, (-3.0 + forward, 0.0, STAND))), 1.0)
+    # 外れ値の判定（平均速度 1.5 m/s 以下）にかからないよう 10 s かけて進む
+    return EpisodeTrace((Sample(0.0, (-3.0, 0.0, STAND)), Sample(10.0, (-3.0 + forward, 0.0, STAND))), 10.0)
 
 
 class ScriptedRunner:

@@ -8,6 +8,9 @@
 - 停滞（`stagnation_metric` の値が `stagnation_gens` 世代改善しない）、σ が `min_sigma` 未満、または pycma の
   停止条件で現在のランを打ち切り、`restarts` が残っていれば IPOP（個体数 2 倍・ランダム点から再開）で再スタートする。
 - 評価器を `EvaluatorPool` で渡すと、世代内の候補を複数サーバーで並列に評価する。
+- `confirm_evals` > 0 なら、世代最良が最良スコアを上回ったときに確認用の別シード（全候補で共通）でその場で
+  `confirm_evals` 回再評価し、その平均が最良スコアを上回ったときだけ最良として更新・保存する（運よく高く出た候補を
+  最良にしない）。ベースライン（既定値）も同じシードで同じ回数だけ確認し、その平均を比較の基準にする。
 """
 
 from __future__ import annotations
@@ -46,6 +49,7 @@ class OptimizerConfig:
     stagnation_gens: int = 0  # 0 なら停滞打ち切りなし
     stagnation_metric: str = "best"  # best: 世代内の最良スコア / mean: 世代平均スコア（単発の高スコアに引きずられない）
     min_sigma: float = 0.0  # σ がこれ未満になったら収束とみなして打ち切る（0 で無効）
+    confirm_evals: int = 0  # 新しい最良候補・ベースラインを別シードで再評価する回数（0 で無効 = 世代内の 1 評価で更新）
     seed: int = 1
     output_dir: Path | None = None
 
@@ -58,6 +62,8 @@ class OptimizerConfig:
             raise ValueError("sigma0 must be positive")
         if self.restarts < 0 or self.stagnation_gens < 0:
             raise ValueError("restarts and stagnation_gens must be >= 0")
+        if self.confirm_evals < 0:
+            raise ValueError("confirm_evals must be >= 0")
         if self.stagnation_metric not in STAGNATION_METRICS:
             raise ValueError(f"stagnation_metric must be one of: {', '.join(STAGNATION_METRICS)}")
         if not (self.min_sigma >= 0 and math.isfinite(self.min_sigma)):
@@ -93,6 +99,11 @@ def _import_cma():
 def generation_seed(seed: int, run: int, gen: int) -> int:
     """世代ごとの評価シード（ベースラインは run=-1, gen=0 相当の `seed * 1_000_000`）。"""
     return seed * 1_000_000 + (run + 1) * 10_000 + gen
+
+
+def confirm_seeds(seed: int, count: int) -> list[int]:
+    """最良候補の確認再評価に使うシード。世代のシード（`generation_seed`）と重ならず、全候補・ベースラインで共通にする。"""
+    return [seed * 1_000_000 + 900_000 + k for k in range(count)]
 
 
 def optimize(
@@ -132,11 +143,27 @@ def optimize(
         results = pool.evaluate_batch([space.decode(u) for u in units], seed)
         return [(ev.score, ev.metrics) for ev in results]
 
+    seeds_for_confirm = confirm_seeds(config.seed, config.confirm_evals)
+
+    def confirm(unit: list[float]) -> list[float]:
+        """確認用シードで再評価したスコア列（`confirm_evals` が 0 なら空）。"""
+        nonlocal evaluations
+        evaluations += len(seeds_for_confirm)
+        params = space.decode(unit)
+        return [ev.score for ev in pool.evaluate_jobs([(params, seed) for seed in seeds_for_confirm])]
+
     try:
         [(baseline_score, base_metrics)] = score_batch([space.encode(space.defaults())], config.seed * 1_000_000)
         log(f"[baseline] score={baseline_score:.4f} metrics={base_metrics}")
-        write({"event": "baseline", "score": baseline_score, "metrics": base_metrics, "params": space.defaults(),
-               "episodes_per_eval": pool.episodes, "servers": pool.size})
+        record = {"event": "baseline", "score": baseline_score, "metrics": base_metrics, "params": space.defaults(),
+                  "episodes_per_eval": pool.episodes, "servers": pool.size, "confirm_evals": config.confirm_evals}
+        if seeds_for_confirm:
+            # 最良候補は確認再評価の平均で更新するので、比較の基準もベースラインの確認再評価の平均にそろえる
+            confirm_scores = confirm(space.encode(space.defaults()))
+            record.update(initial_score=baseline_score, confirm_scores=confirm_scores)
+            baseline_score = record["score"] = sum(confirm_scores) / len(confirm_scores)
+            log(f"[baseline] confirmed score={baseline_score:.4f} over {len(confirm_scores)} evaluations")
+        write(record)
         best_score, best_unit = baseline_score, space.encode(space.defaults())
         if out is not None:
             space.save_json(out / BEST_PARAMS, space.decode(best_unit))
@@ -170,9 +197,20 @@ def optimize(
                 gen_best_unit = list(candidates[scores.index(gen_best)])
                 mean_params = space.decode(list(es.mean))
                 if gen_best > best_score + IMPROVEMENT_EPS:
-                    best_score, best_unit = gen_best, gen_best_unit
-                    if out is not None:
-                        space.save_json(out / BEST_PARAMS, space.decode(best_unit))
+                    candidate_score = gen_best
+                    if seeds_for_confirm:
+                        confirm_scores = confirm(gen_best_unit)
+                        candidate_score = sum(confirm_scores) / len(confirm_scores)
+                        accepted = candidate_score > best_score + IMPROVEMENT_EPS
+                        write({"event": "confirm", "run": run, "gen": gen, "gen_best": gen_best,
+                               "confirm_scores": confirm_scores, "confirm_mean": candidate_score,
+                               "best_before": best_score, "accepted": accepted, "params": space.decode(gen_best_unit)})
+                        log(f"[run {run} gen {gen}] confirm {gen_best:.4f} -> {candidate_score:.4f} "
+                            f"({'accepted' if accepted else 'rejected'}, best={best_score:.4f})")
+                    if candidate_score > best_score + IMPROVEMENT_EPS:
+                        best_score, best_unit = candidate_score, gen_best_unit
+                        if out is not None:
+                            space.save_json(out / BEST_PARAMS, space.decode(best_unit))
                 if out is not None:
                     space.save_json(out / mean_params_name(run), mean_params)
                 tracked = gen_best if config.stagnation_metric == "best" else gen_mean
@@ -236,6 +274,7 @@ def optimize(
                         "generations": total_generations,
                         "evaluations": evaluations,
                         "episodes_per_eval": pool.episodes,
+                        "confirm_evals": config.confirm_evals,
                         "servers": pool.size,
                         "stopped_by": result.stopped_by,
                         "best_params": result.best_params,

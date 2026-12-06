@@ -16,10 +16,20 @@ from .start import StartNoise
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_EPISODE_RETRIES = 2
+# タスク別の 1 エピソードの既定シミュレーション時間(s)。キックは `--kick-test` が開始約 1.8 s で蹴り、ボールは
+# 開始から 7.1〜7.9 s で静止した（実サーバー・type 0）。静止すれば打ち切るので、上限は余裕を見て 10 s にする
+DEFAULT_EPISODE_SEC = {"walk": 15.0, "kick": 10.0, "getup": 15.0}
+ANOMALY_DIR = "anomalies"
+
+
+def episode_sec(args: argparse.Namespace, task: str) -> float:
+    """`--episode-sec`（未指定ならタスク別の既定値）。"""
+    return args.episode_sec if args.episode_sec is not None else DEFAULT_EPISODE_SEC[task]
 
 
 def add_episode_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--episode-sec", type=float, default=15.0, help="1 エピソードのシミュレーション時間(s)")
+    p.add_argument("--episode-sec", type=float, default=None,
+                   help="1 エピソードのシミュレーション時間(s)（既定: walk/getup 15、kick 10）")
     p.add_argument("--start-noise-xy", type=float, default=0.0,
                    help="試行ごとに選手の初期位置 x・y へ加える一様乱数の幅(m)（0 で無効）")
     p.add_argument("--start-noise-yaw", type=float, default=0.0,
@@ -44,6 +54,8 @@ def add_server_args(p: argparse.ArgumentParser) -> None:
 
 
 def validate_args(args: argparse.Namespace) -> None:
+    if args.episode_sec is not None and not args.episode_sec > 0:
+        raise ValueError("--episode-sec must be positive")
     if args.servers < 0:
         raise ValueError("--servers must be >= 0")
     if args.episode_retries is not None:
@@ -61,8 +73,10 @@ def open_pool(
     episodes: int,
     log: Callable[[str], None] = print,
     pool_factory: Callable[..., FastServerPool] = FastServerPool,
+    anomaly_dir: Path | None = None,
 ) -> Iterator[EvaluatorPool]:
-    """引数どおりの評価器プールを作る。`--servers N` ならコンテナを起動し、終了時（例外・SIGINT 含む）に削除する。"""
+    """引数どおりの評価器プールを作る。`--servers N` ならコンテナを起動し、終了時（例外・SIGINT 含む）に削除する。
+    `anomaly_dir` があれば、物理的にあり得ない観測（外れ値）の試行の観測列をそこへ JSON で保存する。"""
     noise = StartNoise(args.start_noise_xy, args.start_noise_yaw)
     agent_cmd = args.agent_cmd or default_agent_command(REPO_ROOT)
 
@@ -71,7 +85,8 @@ def open_pool(
                                     unum=args.unum, agent_command=agent_cmd, robot_type=args.robot_type)
 
     def evaluator(episode_runner):
-        return create_evaluator(task, episode_runner, args.episode_sec, episodes=episodes, start_noise=noise)
+        return create_evaluator(task, episode_runner, episode_sec(args, task), episodes=episodes, start_noise=noise,
+                                anomaly_dir=anomaly_dir)
 
     if args.servers == 0:
         yield EvaluatorPool([evaluator(runner(args.host, args.agent_port, args.monitor_port))])
