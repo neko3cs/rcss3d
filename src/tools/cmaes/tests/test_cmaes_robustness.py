@@ -106,6 +106,17 @@ def test_teleport_and_implausible_ball_or_mean_speed_are_anomalies():
     assert detect_anomaly(walk(speed=2.0, sec=0.5)) is None  # 短すぎる試行は平均速度で判定しない
 
 
+def test_clock_stuck_while_walking_is_an_anomaly():
+    # t=0.0 のまま 1 ステップ 0.2 m（jump_m 以下）ずつ歩き続ける: ステップ単位では通過するが、時刻が進まない試行は外れ値
+    stuck = EpisodeTrace(tuple(Sample(0.0, (-3.0 + 0.2 * i, 0.0, STAND)) for i in range(60)), 15.0)
+    assert "without time advancing" in detect_anomaly(stuck)
+    standing = EpisodeTrace(tuple(Sample(5.0, (0.0, 0.0, STAND)) for _ in range(5)), 15.0)
+    assert "time did not advance" in detect_anomaly(standing)
+    partly = EpisodeTrace((*walk(0.8, ).samples[:10], *(Sample(walk(0.8).samples[9].t, (5.0 + 0.2 * i, 0.0, STAND)) for i in range(10))), 5.0)
+    assert "without time advancing" in detect_anomaly(partly)
+    assert detect_anomaly(EpisodeTrace((Sample(3.0, (0, 0, STAND)),), 1.0)) is None  # 1 サンプルだけなら判定しない
+
+
 def test_anomaly_limits_validation():
     for kwargs in ({"agent_speed": 0.0}, {"ball_speed": float("inf")}, {"min_mean_sec": -1.0}):
         with pytest.raises(ValueError):

@@ -286,12 +286,19 @@ def _jump_reason(name: str, prev_t: float, t: float, dist: float, speed_limit: f
 def detect_anomaly(trace: EpisodeTrace, limits: AnomalyLimits = AnomalyLimits()) -> str | None:
     """物理的にあり得ない観測なら理由を、そうでなければ None を返す（サンプル間の瞬間速度と試行全体の平均速度で判定）。"""
     s = trace.samples
+    frozen_m = 0.0  # 時刻が進まないまま積算した選手の水平移動量（1 ステップごとは jump_m 以下でも、積算で検出する）
     for prev, cur in zip(s, s[1:]):
+        if cur.t - prev.t <= 1e-9:
+            frozen_m += _horizontal(prev.agent, cur.agent)
+            if frozen_m > limits.jump_m:
+                return f"agent moved {frozen_m:.3f} m without time advancing (server clock stalled?) at t={cur.t:.3f}s"
         reason = _jump_reason("agent", prev.t, cur.t, _horizontal(prev.agent, cur.agent), limits.agent_speed, limits.jump_m)
         if reason is None and prev.ball is not None and cur.ball is not None:
             reason = _jump_reason("ball", prev.t, cur.t, _horizontal(prev.ball, cur.ball), limits.ball_speed, limits.jump_m)
         if reason is not None:
             return reason
+    if len(s) >= 2 and s[-1].t <= s[0].t:
+        return f"sim time did not advance over {len(s)} samples (t={s[0].t:.3f}s -> {s[-1].t:.3f}s; server clock stalled?)"
     if len(s) >= 2 and s[-1].t - s[0].t >= limits.min_mean_sec:
         mean_speed = _horizontal(s[0].agent, s[-1].agent) / (s[-1].t - s[0].t)
         if mean_speed > limits.agent_mean_speed:
