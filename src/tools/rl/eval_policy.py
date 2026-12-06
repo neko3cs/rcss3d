@@ -121,7 +121,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--command", type=float, nargs=3, default=None, metavar=("FWD", "SIDE", "TURN"), help="固定の速度指令（省略時は --command-mode で生成）")
     p.add_argument("--json", type=Path, default=None, dest="json_out", metavar="PATH", help="集計とエピソード結果を JSON で保存")
     add_env_args(p)
-    # episode_steps=750: 15 秒（docs/learning.md §5.4 の .NET 評価と同じ長さ）。base_mode=None: .onnx のメタデータから自動判別（.zip は neutral）
+    # episode_steps=750: 15 秒（docs/learning/ppo-onnx.md §4 の C# 側評価と同じ長さ）。base_mode=None: .onnx のメタデータから自動判別（.zip は neutral）
     p.set_defaults(episode_steps=750, base_mode=None)
     return p
 
