@@ -145,12 +145,9 @@ class MonitorEpisodeRunner:
             except TimeoutError:
                 break  # サーバーが進まない（エージェント切断など）。ここまでの観測で評価する
             if observe_deadline is not None and time.monotonic() > observe_deadline:
-                # フレームは届くのに時刻・選手が読めない（サーバーの送信落ちで受信が崩れた等）。
+                # フレームは届き続けるのにシミュレーション時刻が episode_sec まで進まない。
                 # 途中までの観測で採点すると誤ったスコアになるので、エラーにして再起動・再試行に任せる
-                raise RuntimeError(
-                    f"episode did not finish within {self.observe_time_factor} x {episode_sec}s"
-                    f" + {self.observe_margin}s of wall-clock time ({len(samples)} samples)"
-                )
+                raise RuntimeError(self._overrun_message(episode_sec, samples, tracker))
             now = tracker.time
             me = next((a for a in tracker.agents() if a.team == "Left" and a.unum == self.unum), None)
             if now is None or me is None:
@@ -168,6 +165,15 @@ class MonitorEpisodeRunner:
             if now - t0 >= episode_sec or stop(samples):
                 break
         return EpisodeTrace(tuple(samples), episode_sec)
+
+    def _overrun_message(self, episode_sec: float, samples: Sequence[Sample], tracker: MonitorTracker) -> str:
+        """実時間の上限超過の原因を追えるよう、進んだシミュレーション時間・最終時刻・試合状態を添える。"""
+        elapsed = f"{samples[-1].t:.2f}s" if samples else "n/a"
+        return (
+            f"episode did not finish within {self.observe_time_factor} x {episode_sec}s"
+            f" + {self.observe_margin}s of wall-clock time ({len(samples)} samples,"
+            f" sim elapsed {elapsed}, server time {tracker.time}, play mode {getattr(tracker, 'play_mode', None)})"
+        )
 
     @staticmethod
     def _stop_agent(proc: AgentProcess) -> None:
