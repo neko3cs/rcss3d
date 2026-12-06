@@ -21,7 +21,14 @@ from typing import Mapping, Sequence
 if __package__ in (None, ""):  # スクリプト直接実行時は src/tools を import パスへ追加する
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from cmaes.cli_common import add_episode_args, add_server_args, open_pool, validate_args  # noqa: E402
+from cmaes.cli_common import (  # noqa: E402
+    ANOMALY_DIR,
+    add_episode_args,
+    add_server_args,
+    episode_sec,
+    open_pool,
+    validate_args,
+)
 from cmaes.evaluators import TASKS, Evaluation  # noqa: E402
 from cmaes.parallel import EvaluatorPool  # noqa: E402
 from cmaes.space import SearchSpace, get_space  # noqa: E402
@@ -114,7 +121,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--task", choices=TASKS, required=True)
     p.add_argument("--candidate", action="append", required=True,
                    help="評価する候補（default / LABEL=PATH / PATH）。繰り返し指定、最初が比較の基準")
-    p.add_argument("--episodes", type=int, default=10, help="候補ごとの試行数")
+    p.add_argument("--episodes", type=int, default=10,
+                   help="候補ごとの試行数（getup は試行ごとに転倒方向 front/back を交互に切り替えるので偶数を推奨）")
     p.add_argument("--seed", type=int, default=1, help="初期配置のばらつきのシード（全候補で共通）")
     p.add_argument("--output", type=Path, default=None, help="結果 JSON（既定: runs/cmaes/reeval_<task>.json）")
     add_episode_args(p)
@@ -133,11 +141,11 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    with open_pool(args, args.task, episodes=1) as pool:
-        summary = reevaluate(pool, candidates, args.episodes, args.seed)
-    summary.update(task=args.task, episode_sec=args.episode_sec,
-                   start_noise={"xy_m": args.start_noise_xy, "yaw_deg": args.start_noise_yaw}, seed=args.seed)
     output = args.output or Path("runs") / "cmaes" / f"reeval_{args.task}.json"
+    with open_pool(args, args.task, episodes=1, anomaly_dir=output.parent / ANOMALY_DIR) as pool:
+        summary = reevaluate(pool, candidates, args.episodes, args.seed)
+    summary.update(task=args.task, episode_sec=episode_sec(args, args.task),
+                   start_noise={"xy_m": args.start_noise_xy, "yaw_deg": args.start_noise_yaw}, seed=args.seed)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(format_table(summary))
