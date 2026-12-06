@@ -153,6 +153,7 @@ make cmaes CMAES_ARGS="--task kick --type 0 --popsize 11 --generations 100 --res
 ```
 
 - **あり得ない観測（外れ値）の検出（#59）**: 試行ごとに、サンプル間の選手の水平速度（上限 `5 m/s`）・ボールの水平速度（上限 `30 m/s`）・時刻が進まないサンプル間の移動（`0.3 m` 超）・試行全体の選手の平均水平速度（`1 s` 以上観測したとき、上限 `1.5 m/s`）を調べ（`AnomalyLimits`）、物理的にあり得なければ採点せずにやり直す（最大 2 回）。やり直しても外れ値の試行は平均から除外し、全試行が外れ値の候補は最低スコア（`-1e6`）にする。外れ値の観測列は `<output-dir>/anomalies/`（`make cmaes-reeval` は結果 JSON と同じディレクトリの `anomalies/`）へ JSON で保存する（理由・パラメータ・初期配置・全サンプル）。#49 の歩行で学習中だけ `15.3` が出た現象の原因調査に使う。
+- **サーバー時刻の停止対策（#59）**: 高速モードの `rcssserver3d` は累積時刻が `RuleHalfTime`（`24 h`）に達すると `BeforeKickOff` で時刻が止まる（長時間学習の約 1.5 時間後に発生し、`t = 0.0` 固定のまま歩き続けて `11〜15 m` の偽スコアが出ていた）。実機で `(time 0)` を送ると時刻が戻り、続く `PlayOn` で再び進むことを確認したため、`MonitorEpisodeRunner` は毎エピソード開始時に `MonitorClient.set_time(0.0)` → `PlayOn` の順で送る。保険として、配置反映後に `30` フレーム以上かつ実時間 `2 s` 以上サーバー時刻が進まなければ `RuntimeError`（止まった時刻・試合状態つき）にして `RecoveringRunner` のサーバー再起動・再試行へ回し、`detect_anomaly` も時刻が進まないまま動いた試行（積算 `0.3 m` 超、または開始から終了まで時刻不変）を外れ値にする。
 - 出力（`--output-dir`）: `generations.jsonl`（世代ごとの最良・平均・標準偏差・σ・累積評価回数・分布の中心）、`curve.csv`（学習曲線の作図用）、`best_params.json`（探索中の最良の 1 個体）、`mean_params_run<r>.json`（ラン r の CMA-ES 分布の中心）、`summary.json`。
 - 評価ノイズが大きいと最良の 1 個体は運よく高く出た候補になりやすい。採用候補は `best_params.json` と `mean_params_run<r>.json` の両方を再評価して選ぶ。
 

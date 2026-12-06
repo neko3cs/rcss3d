@@ -1,6 +1,6 @@
 import pytest
 
-from monitor.commands import agent_command, ball_command, play_mode_command
+from monitor.commands import agent_command, ball_command, play_mode_command, time_command
 from monitor.framing import FrameDecoder, encode_frame
 from monitor.sexp import SExpError, parse, parse_all
 
@@ -88,3 +88,11 @@ def test_invalid_commands_rejected(call):
 def test_play_mode_command():
     assert play_mode_command("PlayOn") == "(playMode PlayOn)"
     assert play_mode_command("BeforeKickOff") == "(playMode BeforeKickOff)"
+
+
+def test_time_command():
+    assert time_command(0) == "(time 0)"
+    assert time_command(12.5) == "(time 12.5)"
+    for bad in (-1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            time_command(bad)

@@ -51,3 +51,11 @@ def play_mode_command(mode: str) -> str:
     if not mode or any(c in mode for c in "() \t\r\n"):
         raise ValueError(f"invalid play mode: {mode!r}")
     return f"(playMode {mode})"
+
+
+def time_command(seconds: float) -> str:
+    """`(time <秒>)`。ゲーム時刻を指定値へ書き換える（長時間稼働で時刻が上限に達して止まったサーバーの復旧用）。"""
+    value = float(seconds)
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(f"time must be a non-negative finite number, got {seconds!r}")
+    return f"(time {_num(value)})"
