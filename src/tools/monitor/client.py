@@ -8,7 +8,7 @@ import socket
 import time
 from typing import Callable, Iterable
 
-from .commands import agent_command, ball_command, play_mode_command
+from .commands import agent_command, ball_command, play_mode_command, time_command
 from .framing import FrameDecoder, encode_frame
 from .tracker import MonitorTracker
 
@@ -75,6 +75,11 @@ class MonitorClient:
 
     def set_play_mode(self, mode: str) -> None:
         self.send(play_mode_command(mode))
+
+    def set_time(self, seconds: float = 0.0) -> None:
+        """ゲーム時刻を書き換える。高速モードのサーバーは累積時刻が `RuleHalfTime` に達すると時刻が止まる（実測）ため、
+        エピソード開始時に 0 へ戻す。"""
+        self.send(time_command(seconds))
 
     # ---- 受信 -----------------------------------------------------------------
     def read_message(self, timeout: float | None = None) -> str:

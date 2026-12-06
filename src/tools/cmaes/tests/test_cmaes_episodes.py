@@ -51,6 +51,9 @@ class FakeClient:
             raise TimeoutError("condition not met")
         return self.tracker
 
+    def set_time(self, seconds=0.0):
+        self.sent.append(("time", seconds))
+
     def set_play_mode(self, mode):
         self.sent.append(("mode", mode))
 
@@ -107,6 +110,7 @@ def test_walk_episode_resets_positions_records_relative_time_and_stops_agent():
     trace = runner.run("walk", {"stepPeriod": 0.31}, walk_should_stop, episode_sec=2.0)
 
     assert ("mode", "PlayOn") in client.sent
+    assert client.sent.index(("time", 0.0)) < client.sent.index(("mode", "PlayOn"))  # 時刻を 0 へ戻してから PlayOn
     assert ("agent", 2, "Left", (-3.0, 0.0, 0.4), 0.0) in client.sent
     assert trace.samples[0].t == 0.0
     assert trace.samples[-1].t == pytest.approx(2.0)  # episode_sec でそこまでの観測を打ち切る
@@ -235,9 +239,9 @@ class StalledClient(FakeClient):
     """配置反映後 `ok_frames` フレームでシミュレーション時刻が止まり、以後もフレームだけは届き続ける。
     `readable=False` なら時刻・選手の読めないフレームが届く。"""
 
-    def __init__(self, script, ok_frames, readable=True):
+    def __init__(self, script, ok_frames, readable=True, creep=0.0):
         super().__init__(script)
-        self.ok_frames, self.readable = ok_frames, readable
+        self.ok_frames, self.readable, self.creep = ok_frames, readable, creep
         self.tracker.play_mode = "PlayOn"
 
     def poll(self, timeout=None):
@@ -246,14 +250,16 @@ class StalledClient(FakeClient):
         self.i += 1
         if not self.readable:
             self.tracker.time, self.tracker._agents = None, []
-        return self.tracker  # readable なら時刻・位置は直前のまま
+        if self.creep and self.tracker.time is not None:
+            self.tracker.time += self.creep  # 時刻はごくわずかずつ進む（停止ではなく遅い）
+        return self.tracker  # readable なら位置は直前のまま
 
 
 @pytest.mark.parametrize("readable", [True, False])
 def test_observation_is_bounded_by_wall_clock_when_sim_time_stops(monkeypatch, readable):
     clock = iter(range(0, 10_000, 5))
     monkeypatch.setattr("cmaes.episodes.time.monotonic", lambda: float(next(clock)))
-    client = StalledClient(script([0.38] * 3), ok_frames=3, readable=readable)
+    client = StalledClient(script([0.38] * 3), ok_frames=3, readable=readable, creep=0.001)
     runner = make_runner(client, [], observe_time_factor=2.0, observe_margin=30.0)
 
     with pytest.raises(RuntimeError, match="wall-clock") as err:
@@ -263,11 +269,11 @@ def test_observation_is_bounded_by_wall_clock_when_sim_time_stops(monkeypatch, r
     # 原因を追えるよう、進んだシミュレーション時間と試合状態を添える
     assert "sim elapsed 1.00s" in str(err.value) and "play mode PlayOn" in str(err.value)
     if readable:
-        assert "server time 101.0" in str(err.value)
+        assert "server time 101.0" in str(err.value)  # 101.0 + creep
 
 
 def test_stalled_episode_is_retried_after_server_restart(monkeypatch):
-    clock = iter(range(0, 100_000, 5))
+    clock = iter(range(0, 100_000))
     monkeypatch.setattr("cmaes.episodes.time.monotonic", lambda: float(next(clock)))
     clients = iter([StalledClient(script([0.38] * 3), ok_frames=3), FakeClient(script([0.38] * 10))])
     current = {}
@@ -282,7 +288,7 @@ def test_stalled_episode_is_retried_after_server_restart(monkeypatch):
         restarts.append(1)
         current.pop("c")
 
-    inner = MonitorEpisodeRunner(spawn=lambda cmd: FakeProc(), client_factory=factory)
+    inner = MonitorEpisodeRunner(spawn=lambda cmd: FakeProc(), client_factory=factory, observe_margin=1000.0)
     runner = RecoveringRunner(inner, restart, max_retries=2, log=lambda *_: None)
 
     trace = runner.run("walk", {}, walk_should_stop, episode_sec=2.0)
@@ -328,3 +334,53 @@ def test_episode_gives_up_reconnecting_after_timeout():
                                   client_factory=lambda: ClosingClient([]), connect_timeout=0.05, reconnect_interval=0.01)
     with pytest.raises(ConnectionError):
         runner.run("walk", {}, walk_should_stop, episode_sec=1.0)
+
+
+def test_stopped_server_clock_raises_with_diagnostics_instead_of_walking_to_the_deadline(monkeypatch):
+    clock = iter(range(0, 10_000))  # monotonic が 1 呼び出しごとに 1 秒進む
+    monkeypatch.setattr("cmaes.episodes.time.monotonic", lambda: float(next(clock)))
+    client = StalledClient(script([0.38] * 3), ok_frames=3)
+    runner = make_runner(client, [], stall_frames=30, stall_sec=2.0)
+
+    with pytest.raises(RuntimeError, match="server time stalled") as err:
+        runner.run("walk", {}, walk_should_stop, episode_sec=15.0)
+
+    assert "server time stalled at 101.0" in str(err.value) and "play mode PlayOn" in str(err.value)
+    assert 3 + 30 <= client.i < 50  # 30 フレーム溜まった時点で打ち切る（実時間上限まで待たない）
+
+
+def test_stalled_clock_needs_both_frame_count_and_wall_clock(monkeypatch):
+    # 実時間がほとんど進まない（溜まっていた古いフレームを読み捨てているだけ）なら時刻停止とはみなさない
+    monkeypatch.setattr("cmaes.episodes.time.monotonic", lambda: 0.0)
+    client = StalledClient(script([0.38] * 3), ok_frames=3)
+    real_poll = client.poll
+
+    def limited_poll(timeout=None):
+        if client.i >= 20:
+            raise TimeoutError("no more messages")
+        return real_poll(timeout)
+
+    client.poll = limited_poll
+    runner = make_runner(client, [], stall_frames=5, stall_sec=2.0, observe_margin=10**9)
+    trace = runner.run("walk", {}, walk_should_stop, episode_sec=15.0)  # 例外にならず、フレームが尽きるまで観測する
+    assert len(trace.samples) == 20  # 例外にならず、用意した 20 フレームぶんを観測した
+
+
+def test_stopped_server_clock_is_retried_after_server_restart(monkeypatch):
+    clock = iter(range(0, 100_000))
+    monkeypatch.setattr("cmaes.episodes.time.monotonic", lambda: float(next(clock)))
+    clients = iter([StalledClient(script([0.38] * 3), ok_frames=3), FakeClient(script([0.38] * 10))])
+    current = {}
+
+    def factory():
+        current.setdefault("c", next(clients))
+        return current["c"]
+
+    restarts = []
+    inner = MonitorEpisodeRunner(spawn=lambda cmd: FakeProc(), client_factory=factory)
+    runner = RecoveringRunner(inner, lambda: (restarts.append(1), current.pop("c")), max_retries=2, log=lambda *_: None)
+
+    trace = runner.run("walk", {}, walk_should_stop, episode_sec=2.0)
+
+    assert restarts == [1]
+    assert trace.samples[-1].t == pytest.approx(2.0)
