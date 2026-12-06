@@ -87,7 +87,7 @@ if (options.Soccer)
 }
 else
 {
-    decisionMaker = new BasicDecisionMaker(robotType, options.FallTest, options.Walk, tuning);
+    decisionMaker = new BasicDecisionMaker(robotType, options.FallTest, options.Walk, tuning, options.KickTest);
 }
 var runtime = new AgentRuntime(options, decisionMaker, log, drawer);
 try

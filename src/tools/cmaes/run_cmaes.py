@@ -18,7 +18,7 @@ from pathlib import Path
 if __package__ in (None, ""):  # スクリプト直接実行時は src/tools を import パスへ追加する
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from cmaes.cli_common import add_episode_args, add_server_args, open_pool, validate_args  # noqa: E402
+from cmaes.cli_common import ANOMALY_DIR, add_episode_args, add_server_args, open_pool, validate_args  # noqa: E402
 from cmaes.evaluators import TASKS  # noqa: E402
 from cmaes.optimizer import STAGNATION_METRICS, OptimizerConfig, optimize  # noqa: E402
 from cmaes.seeds import INIT_MODES, initial_point  # noqa: E402
@@ -37,7 +37,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--stagnation-metric", choices=STAGNATION_METRICS, default="best",
                    help="停滞判定に使う値（best: 世代内の最良スコア / mean: 世代平均スコア）")
     p.add_argument("--min-sigma", type=float, default=0.0, help="σ がこれ未満になったら収束として打ち切る（0 で無効）")
-    p.add_argument("--episodes-per-eval", type=int, default=1, help="1 候補あたりの試行数（平均スコアで評価する）")
+    p.add_argument("--episodes-per-eval", type=int, default=1,
+                   help="1 候補あたりの試行数（平均スコアで評価する）。getup は試行ごとに転倒方向 front/back を交互に"
+                        "切り替えるので、両方向を同数ずつ評価できる偶数を推奨")
+    p.add_argument("--confirm-evals", type=int, default=0,
+                   help="新しい最良候補を別シードでこの回数だけ再評価し、平均が最良を上回ったときだけ更新する"
+                        "（ベースラインも同じ回数で確認する。0 で無効）")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--init-mode", choices=INIT_MODES, default="default")
     p.add_argument("--init-params", type=Path, default=None, help="初期点にする JSON（--init-mode より優先）")
@@ -54,6 +59,8 @@ def main(argv: list[str] | None = None) -> int:
         validate_args(args)
         if args.episodes_per_eval < 1:
             raise ValueError("--episodes-per-eval must be >= 1")
+        if args.confirm_evals < 0:
+            raise ValueError("--confirm-evals must be >= 0")
         x0 = initial_point(space, args.init_mode, random.Random(args.seed), args.init_params)
         config = OptimizerConfig(
             generations=args.generations,
@@ -63,13 +70,14 @@ def main(argv: list[str] | None = None) -> int:
             stagnation_gens=args.stagnation_gens,
             stagnation_metric=args.stagnation_metric,
             min_sigma=args.min_sigma,
+            confirm_evals=args.confirm_evals,
             seed=args.seed,
             output_dir=args.output_dir or Path("runs") / "cmaes" / args.task,
         )
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    with open_pool(args, args.task, args.episodes_per_eval) as pool:
+    with open_pool(args, args.task, args.episodes_per_eval, anomaly_dir=config.output_dir / ANOMALY_DIR) as pool:
         optimize(pool, space, x0, config)
     print(f"best parameters: {config.output_dir / 'best_params.json'}")
     return 0

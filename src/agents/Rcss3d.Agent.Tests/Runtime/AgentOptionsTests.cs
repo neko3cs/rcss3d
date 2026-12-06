@@ -172,6 +172,44 @@ public static class AgentOptionsTests
             Should.Throw<ArgumentException>(() => AgentOptions.Parse(args)).ShouldBeOfType<ArgumentException>();
     }
 
+    public class キック試験のCLI引数
+    {
+        [Theory]
+        [InlineData("basic", KickKind.Basic)]
+        [InlineData("power-shot", KickKind.PowerShot)]
+        [InlineData("pass", KickKind.Pass)]
+        public void kick_testの種類を解析する(string text, KickKind expected)
+        {
+            var o = AgentOptions.Parse(["--kick-test", text, "--kick-params", "k.json"]);
+
+            o.KickTest.ShouldBe(expected);
+            o.KickParamsPath.ShouldBe("k.json");
+        }
+
+        [Fact]
+        public void 未指定ならnullでUsageに載っている()
+        {
+            AgentOptions.Parse([]).KickTest.ShouldBeNull();
+            AgentOptions.Usage.ShouldContain("--kick-test <basic|power-shot|pass>");
+        }
+
+        public static TheoryData<string[]> InvalidKickTests { get; } = new()
+        {
+            { ["--kick-test"] },
+            { ["--kick-test", "side-left"] },
+            { ["--kick-test", "Basic"] },
+            { ["--kick-test", "basic", "--soccer"] },
+            { ["--fat-proxy", "--kick-test", "basic"] },
+            { ["--kick-test", "pass", "--walk", "1", "0", "0"] },
+            { ["--kick-test", "basic", "--fall-test", "front"] },
+        };
+
+        [Theory]
+        [MemberData(nameof(InvalidKickTests))]
+        public void 値の欠落や未知の種類や他の行動モードとの併用はArgumentExceptionで拒否する(string[] args) =>
+            Should.Throw<ArgumentException>(() => AgentOptions.Parse(args)).ShouldBeOfType<ArgumentException>();
+    }
+
     public class 不正なCLI引数を拒否する
     {
         public static TheoryData<string[]> InvalidArguments { get; } = new()
