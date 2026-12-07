@@ -1,6 +1,9 @@
 \appendix
-\chapter{追試の手順}
+\chapter{初版の追試手順}
 \label{app:replay}
+以下は初版の評価を再現するための手順である。旧歩行・キックのJSONと当時の評価実装は、
+公開時のソース（コミット\code{c18bf56}）を参照する。このコミットは初版の手順を参照するための
+ものであり、本番学習時のコミットは未特定である。
 \section{単体評価の初期条件}
 表\ref{tab:scenarios}は単体評価ランナーが指定する初期条件である。
 座標の単位はm、選手の向きは全タスク$0^\circ$（フィールドの$+X$方向）である。
@@ -99,3 +102,5 @@ uv run --locked --project src/tools python $tool --left-name CMAES_WalkKick `
   --out-dir runs/benchmark/cmaes_replay
 \end{verbatim}
 \endgroup
+
+\input{appendix-retraining}

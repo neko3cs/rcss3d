@@ -1,6 +1,6 @@
 \documentclass[report,lualatex,a4paper,11pt,oneside,openany]{jlreq}
 \usepackage[top=27mm,bottom=26mm,left=27mm,right=27mm]{geometry}
-\usepackage{amsmath,amssymb,booktabs,tabularx}
+\usepackage{amsmath,amssymb,booktabs,tabularx,graphicx}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning}
 \usepackage[hidelinks]{hyperref}
@@ -18,7 +18,10 @@
   \vspace{1.5em}
   {\large 歩行・キック・起き上がりの設計と評価\par}
   \vfill
-  {\large 2026年12月\par}
+  {\large 第2版\par}
+  \vspace{0.5em}
+  {\large 改訂日 2026年12月7日\par}
+  {\normalsize 初版発行日 2026年12月4日\par}
   \vspace{2em}
 \end{titlepage}
 \pagenumbering{roman}
@@ -29,11 +32,24 @@ RoboCup Soccer Simulation 3D（RCSS3D）で動作するヒューマノイドエ�
 既存の動作制御に候補を外部JSONで与え、サーバーのモニター接続から取得した選手とボールの
 時系列をタスク別に評価した。起き上がりでは、復帰後の直立維持を安定性の判定に用いた。
 
-ロボットtype 0の再評価で、歩行の平均スコアは1.548から3.983に、
-キックは0.444から0.501に向上した。起き上がりの安定成功は両条件とも3回中1回で、
-歩行とキックの候補をプリセットに採用した。3対3の4試合はすべて0対0で、
-ボールの敵陣滞在率はプリセット側50.4\%、既定値側30.8\%だった。
-本報告では探索中の最高値、採用判断に用いた再評価、試合指標をそれぞれの条件とともに示す。
+初版の探索は候補ごとに1試行だった。第2版では、試行の反復、並列評価、
+観測異常の検出、キック試験の見直しを経た二度の再学習を比較した。
+1回目の再学習では起き上がりを採用した。2回目の再学習では、各候補16試行の再評価で
+歩行の平均スコアが従来のプリセットの4.115から4.264に上がり、歩行を更新した。
+起き上がりは従来のプリセットを維持した。初版と1回目の再学習で
+キックとされたボール移動はドリブルによるものだった。キック専用試験では旧プリセットが
+既定値を上回らず、新候補は16試行すべてで転倒したため、キックは既定値に戻した。
+3対3では更新後の歩行で既定値より敵陣滞在率が高かった。旧歩行との差は指標によって異なり、
+すべて無得点のため、得点力の改善は確認できなかった。
+\chapter*{改訂履歴}
+\addcontentsline{toc}{chapter}{改訂履歴}
+\begin{description}
+  \item[初版（2026年12月4日）] type 0の探索条件、単体再評価、歩行とキックを併用した3対3の結果を掲載。
+  \item[第2版（2026年12月7日）] 第1章に改訂の動機、第3章に評価方法の変更を追加。
+    第4章で初版と二度の再学習の条件・学習曲線・停止世代・再評価・試合結果を比較し、第5章で採否の結論を更新。
+    付録に再学習の実験記録と実行コマンドを追加。
+\end{description}
+\setcounter{tocdepth}{1}
 \tableofcontents
 \clearpage
 \pagenumbering{arabic}

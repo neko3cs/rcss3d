@@ -1,0 +1,99 @@
+\chapter{再学習の実験記録と追試例}
+\label{app:retraining}
+\section{実験環境と実行記録}
+Issue \#49とIssue \#59はいずれも同一の環境で実行した。
+ホストはApple M5（10コア）、macOS 27.2.1、.NET 11.0.100、\code{pycma} 4.6.0である。
+使用したDockerイメージのダイジェストも両実験で同一であり、次の値で特定できる\cite{retrainv2,retrainv3}。
+
+\begingroup\footnotesize
+\noindent\path{rcss3d/rcssserver3d@sha256:3cafe3380a29d7e4623162b43a0655122867863fe08ad2b19c9568d694841a77}\par
+\endgroup
+
+Issue \#49は2026年12月5日17時7分37秒から翌日2時58分まで実行した
+（ハング修正後の再実行であり、中断した初回ランは\path{runs/cmaes/v2-aborted-20261205}に退避した）。
+実行時のコミットは\code{52e3d5b}（PR \#56で\code{main}へマージされた\code{7c4cf7c}と同一ツリー）である。
+
+Issue \#59は2026年12月6日17時54分49秒から翌日2時12分3秒まで、
+\code{main}ブランチのコミット\code{8e86872}で実行した。
+
+\section{実験で実行したコマンド}
+以下は両実験で実際に実行したスクリプト（\path{run_all.sh}、\path{reeval_all.sh}、
+\path{bench_walk.sh}）と照合済みのコマンドである。
+実験に対応するコミットを使用し、\code{make agent-build}でエージェントをビルドする。
+\code{--servers 4}で学習ツールが高速サーバーを起動する。
+追試では実験ログの上書きを避けるため、\code{--output-dir}、\code{--output}、
+\code{--out-dir}には当時と別の出力先（例：\path{runs/replay/}配下）を指定する。
+
+\subsection{Issue \#49}
+\begingroup\footnotesize
+\begin{verbatim}
+common="--type 0 --popsize 11 --sigma0 0.3 --generations 100 --restarts 2 \
+--episodes-per-eval 3 --stagnation-gens 15 --stagnation-metric mean \
+--min-sigma 0.01 --init-mode default --seed 1 --episode-sec 15 --servers 4"
+noise="--start-noise-xy 0.05 --start-noise-yaw 5"
+make cmaes CMAES_ARGS="--task walk $common --output-dir runs/cmaes/v2/walk"
+for task in kick getup; do
+  make cmaes CMAES_ARGS="--task $task $common $noise \
+    --output-dir runs/cmaes/v2/$task"
+done
+\end{verbatim}
+\endgroup
+
+\clearpage
+\subsection{Issue \#59}
+歩行の初期点には学習時の旧プリセットを指定する。コミット\code{8e86872}での
+\path{presets/cmaes/walk_type0.json}がこれに当たる。
+\begingroup\footnotesize
+\begin{verbatim}
+common="--type 0 --popsize 11 --generations 100 --restarts 2 \
+--stagnation-gens 15 --stagnation-metric mean --min-sigma 0.01 \
+--seed 1 --confirm-evals 3 --servers 4"
+noise="--start-noise-xy 0.05 --start-noise-yaw 5"
+walk=presets/cmaes/walk_type0.json
+make cmaes CMAES_ARGS="--task walk $common --init-params $walk \
+  --sigma0 0.12 --episodes-per-eval 3 --output-dir runs/cmaes/v3/walk"
+make cmaes CMAES_ARGS="--task kick $common --init-mode default \
+  --sigma0 0.25 --episodes-per-eval 3 $noise --output-dir runs/cmaes/v3/kick"
+make cmaes CMAES_ARGS="--task getup $common --init-mode default \
+  --sigma0 0.15 --episodes-per-eval 4 $noise --output-dir runs/cmaes/v3/getup"
+\end{verbatim}
+\endgroup
+
+\subsection{再評価と3対3}
+Issue \#59の再評価では既定値、現行プリセット、探索最良個体、各ランの分布中心を
+共通シード（\code{--seed 100}、16試行）で比較した。キックと起き上がりには
+\code{--start-noise-xy 0.05 --start-noise-yaw 5}を付与した。
+\begingroup\footnotesize
+\begin{verbatim}
+out=runs/cmaes/v3
+make cmaes-reeval CMAES_ARGS="--task walk --type 0 --episodes 16 \
+  --seed 100 --servers 4 --candidate default \
+  --candidate current=presets/cmaes/walk_type0.json \
+  --candidate v3_best=$out/walk/best_params.json \
+  --candidate v3_mean0=$out/walk/mean_params_run0.json \
+  --candidate v3_mean1=$out/walk/mean_params_run1.json \
+  --candidate v3_mean2=$out/walk/mean_params_run2.json \
+  --output $out/reeval_walk.json"
+\end{verbatim}
+\endgroup
+
+旧歩行プリセットとの差は、出力した\path{reeval_walk.json}の\code{candidates}から、
+\code{label}が\code{v3\_mean0}と\code{current}の\code{scores}を取り出して求める。
+同じ試行順のスコアを対応させ、各試行$i$で採用候補から旧プリセットを引いた差$d_i$を計算する。
+差の平均を$\bar d$、標本標準偏差を$s_d$とすると、本文の値は
+$\bar d\pm 2s_d/\sqrt{n}$（$n=16$）である。当時の再評価では$+0.149\pm0.107$となった。
+
+試合評価は単体評価と分け、高速サーバーを起動（\code{make server-fast-detached}）して
+前後半各45\,s、3対3、左右を入れ替えて10試合実行した。比較カードを切り替える際は
+コンテナを作り直した。
+\begingroup\footnotesize
+\begin{verbatim}
+make benchmark BENCH_ARGS="--left-name Walk_v3 --left-mode dotnet \
+  --left-args '--walk-params runs/cmaes/v3/walk/mean_params_run0.json' \
+  --right-name Walk_current --right-mode dotnet \
+  --right-args '--walk-params presets/cmaes/walk_type0.json' \
+  --matches 10 --players 3 --halves 2 --half-duration 45 --swap-sides \
+  --out-dir runs/benchmark/cmaes_walk_v3_vs_current10"
+\end{verbatim}
+\endgroup
+表\ref{tab:retrain-matches}の敵陣滞在率、ボール位置、転倒には付録\ref{app:replay}の定義を使う。

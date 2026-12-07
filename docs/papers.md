@@ -9,7 +9,8 @@
 
 | 公開日 | タイトル | PDF | ビルド手順 |
 | --- | --- | --- | --- |
-| 2026-12-04 | [CMA-ESによるRCSS3Dエージェントの動作パラメータ最適化](#cma-esによるrcss3dエージェントの動作パラメータ最適化) | [PDF](../thesis/cmaes-report/published/cmaes-report_20261204.pdf) | [thesis/cmaes-report](../thesis/cmaes-report/README.md) |
+| 2026-12-07 | [CMA-ESによるRCSS3Dエージェントの動作パラメータ最適化](#cma-esによるrcss3dエージェントの動作パラメータ最適化) | [第2版PDF](../thesis/cmaes-report/published/cmaes-report_20261207.pdf) | [thesis/cmaes-report](../thesis/cmaes-report/README.md) |
+| 2026-12-04 | [CMA-ESによるRCSS3Dエージェントの動作パラメータ最適化](#cma-esによるrcss3dエージェントの動作パラメータ最適化) | [初版PDF](../thesis/cmaes-report/published/cmaes-report_20261204.pdf) | [thesis/cmaes-report](../thesis/cmaes-report/README.md) |
 | 2026-12-04 | [PPOとONNXによるRCSS3Dエージェントの二足歩行](#ppoとonnxによるrcss3dエージェントの二足歩行) | [PDF](../thesis/ppo-onnx-report/published/ppo-onnx-report_20261204.pdf) | [thesis/ppo-onnx-report](../thesis/ppo-onnx-report/README.md) |
 
 ---
@@ -19,8 +20,8 @@
 ### CMA-ESによるRCSS3Dエージェントの動作パラメータ最適化
 
 - **サブタイトル**: 歩行・キック・起き上がりの設計と評価
-- **公開日**: 2026年12月4日
-- **PDF**: [cmaes-report_20261204.pdf](../thesis/cmaes-report/published/cmaes-report_20261204.pdf)
+- **第2版（2026年12月7日）**: [cmaes-report_20261207.pdf](../thesis/cmaes-report/published/cmaes-report_20261207.pdf)
+- **初版（2026年12月4日）**: [cmaes-report_20261204.pdf](../thesis/cmaes-report/published/cmaes-report_20261204.pdf)
 - **ビルド手順**: [thesis/cmaes-report/README.md](../thesis/cmaes-report/README.md)
 
 RCSS3D のヒューマノイドエージェント（type 0）を対象に、共分散行列適応進化戦略（CMA-ES）を用いて歩行・キック・起き上がりの動作パラメータを探索・評価した技術レポートです。  
