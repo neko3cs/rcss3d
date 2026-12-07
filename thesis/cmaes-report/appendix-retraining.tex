@@ -76,6 +76,13 @@ make cmaes-reeval CMAES_ARGS="--task walk --type 0 --episodes 16 \
   --output $out/reeval_walk.json"
 \end{verbatim}
 \endgroup
+
+旧歩行プリセットとの差は、出力した\path{reeval_walk.json}の\code{candidates}から、
+\code{label}が\code{v3\_mean0}と\code{current}の\code{scores}を取り出して求める。
+同じ試行順のスコアを対応させ、各試行$i$で採用候補から旧プリセットを引いた差$d_i$を計算する。
+差の平均を$\bar d$、標本標準偏差を$s_d$とすると、本文の値は
+$\bar d\pm 2s_d/\sqrt{n}$（$n=16$）である。当時の再評価では$+0.149\pm0.107$となった。
+
 試合評価は単体評価と分け、高速サーバーを起動（\code{make server-fast-detached}）して
 前後半各45\,s、3対3、左右を入れ替えて10試合実行した。比較カードを切り替える際は
 コンテナを作り直した。
