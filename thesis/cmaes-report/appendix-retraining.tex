@@ -21,6 +21,8 @@ Issue \#59は2026年12月6日17時54分49秒から翌日2時12分3秒まで、
 \path{bench_walk.sh}）と照合済みのコマンドである。
 実験に対応するコミットを使用し、\code{make agent-build}でエージェントをビルドする。
 \code{--servers 4}で学習ツールが高速サーバーを起動する。
+追試では実験ログの上書きを避けるため、\code{--output-dir}、\code{--output}、
+\code{--out-dir}には当時と別の出力先（例：\path{runs/replay/}配下）を指定する。
 
 \subsection{Issue \#49}
 \begingroup\footnotesize
