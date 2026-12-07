@@ -12,9 +12,9 @@ latexmk -lualatex -halt-on-error -outdir=build main.tex
 
 ## 版と実験記録
 
-初版の PDF は [published/cmaes-report_20261204.pdf](published/cmaes-report_20261204.pdf)。
-ソースは第 2 版の草稿です。実験ログと照合後、改訂日を確定し、日付付きの別 PDF を `published/` に追加します。
+- 初版（2026年12月4日）: [published/cmaes-report_20261204.pdf](published/cmaes-report_20261204.pdf)
+- 第 2 版（2026年12月7日）: [published/cmaes-report_20261207.pdf](published/cmaes-report_20261207.pdf)
 
-学習曲線（世代ごとの最良・平均・σ）と停止世代の集計には、別 PC の
-`runs/cmaes/v2/` と `runs/cmaes/v3/` に保存された `curve.csv`、`generations.jsonl`、`summary.json` を使用します。
-付録を確定する際は、実際の実行コマンドと `environment.txt` も照合します。
+第 2 版の学習曲線（`figures/learning-curves-v2.pdf`、`figures/learning-curves-v3.pdf`）および
+停止世代・評価回数の集計は、`runs/cmaes/v2/` と `runs/cmaes/v3/` に保存された
+`curve.csv`、`summary.json`、`environment.txt`、および実行スクリプトと照合して作成しました。

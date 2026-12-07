@@ -1,6 +1,6 @@
 \documentclass[report,lualatex,a4paper,11pt,oneside,openany]{jlreq}
 \usepackage[top=27mm,bottom=26mm,left=27mm,right=27mm]{geometry}
-\usepackage{amsmath,amssymb,booktabs,tabularx}
+\usepackage{amsmath,amssymb,booktabs,tabularx,graphicx}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning}
 \usepackage[hidelinks]{hyperref}
@@ -18,7 +18,7 @@
   \vspace{1.5em}
   {\large 歩行・キック・起き上がりの設計と評価\par}
   \vfill
-  {\large 第2版（草稿）\par}
+  {\large 第2版\par}
   \vspace{0.5em}
   {\large 改訂日 2026年12月7日\par}
   {\normalsize 初版発行日 2026年12月4日\par}
@@ -45,9 +45,9 @@ RoboCup Soccer Simulation 3D（RCSS3D）で動作するヒューマノイドエ�
 \addcontentsline{toc}{chapter}{改訂履歴}
 \begin{description}
   \item[初版（2026年12月4日）] type 0の探索条件、単体再評価、歩行とキックを併用した3対3の結果を掲載。
-  \item[第2版（2026年12月7日、草稿）] 第1章に改訂の動機、第3章に評価方法の変更を追加。
-    第4章で初版と二度の再学習の条件・再評価・試合結果を比較し、第5章で採否の結論を更新。
-    付録に再学習の実験記録と追試例を追加。
+  \item[第2版（2026年12月7日）] 第1章に改訂の動機、第3章に評価方法の変更を追加。
+    第4章で初版と二度の再学習の条件・学習曲線・停止世代・再評価・試合結果を比較し、第5章で採否の結論を更新。
+    付録に再学習の実験記録と実行コマンドを追加。
 \end{description}
 \setcounter{tocdepth}{1}
 \tableofcontents
